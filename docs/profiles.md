@@ -35,7 +35,7 @@ profiles/
 └── <vendor>-<model>-<openwrt_version>/
     ├── README.md
     ├── settings
-    ├── packages
+    ├── <variant>.pkg   # optional, repeatable
     ├── feeds
     ├── git-packages
     └── source-build-targets  # release-patched only
@@ -80,7 +80,7 @@ IMAGEBUILDER_URL=https://downloads.openwrt.org/releases/25.12.5/targets/...
 DEVICE=vendor_device
 ```
 
-No OpenWrt source packages compile. `packages` controls final firmware contents.
+No OpenWrt source packages compile. the selected `.pkg` file controls final firmware contents.
 
 Examples:
 
@@ -103,7 +103,7 @@ SUBTARGET=generic
 DEVICE=vendor_device
 ```
 
-The builder first verifies that the exact official `BASE_REF` is an ancestor of the custom source. It updates the feeds declared by OpenWrt (and any additional feeds from the profile), then registers only the selected feed packages from `packages` and their dependencies so `defconfig` can resolve the final firmware and custom-kernel dependency closure; it does not register every package in each feed. That resolution can mention or build dependencies inside the SDK, but it does not turn the whole selected userspace into local final APKs.
+The builder first verifies that the exact official `BASE_REF` is an ancestor of the custom source. It updates the feeds declared by OpenWrt (and any additional feeds from the profile), then registers only the selected feed packages from the selected `.pkg` file and their dependencies so `defconfig` can resolve the final firmware and custom-kernel dependency closure; it does not register every package in each feed. That resolution can mention or build dependencies inside the SDK, but it does not turn the whole selected userspace into local final APKs.
 
 The local build boundary is:
 
@@ -128,7 +128,7 @@ A larger dependency closure in the SDK log is not by itself a bug. OpenWrt may n
 
 - expected: extra SDK build targets and official packages resolved by the exact-release repositories;
 - suspicious: unrelated userspace APKs copied as custom outputs, `CONFIG_ALL*` expansion, or a full kernel compile when the profile only changes a device/kernel-module boundary;
-- corrective action: inspect `source-build-targets`, the package's `DEPENDS`/`PKG_BUILD_DEPENDS`, and the generated `BUILD_INFO`; keep runtime-only dependencies in the `packages` file, and add a source root only when that dependency itself is patched or required for the custom ABI.
+- corrective action: inspect `source-build-targets`, the package's `DEPENDS`/`PKG_BUILD_DEPENDS`, and the generated `BUILD_INFO`; keep runtime-only dependencies in the the selected `.pkg` file file, and add a source root only when that dependency itself is patched or required for the custom ABI.
 
 The builder intentionally does not guess a universal source boundary from the package graph. The package graph describes what must be available to compile and install; the profile declares which roots are allowed to be rebuilt locally.
 
@@ -188,23 +188,25 @@ SDK selection does not expand the final package scope. `release-patched` require
 
 `SDK_URL=...` pins an exact SDK and is mutually exclusive with `SDK`. Catalog validation additionally requires a release URL to match an exact `X.Y.Z` profile and rejects point-release SDK URLs for moving `X.Y` profiles.
 
-## `packages`
+## Firmware variants
 
-One package per line. A leading `-` excludes a package:
+The base build uses OpenWrt defaults without package overrides. Each optional `<name>.pkg` file independently adds packages or excludes them with a leading `-`. No inheritance or references between variants are supported. Names use lowercase letters, digits, hyphens or underscores; `all`, `base` and `vanilla` are reserved. Duplicate or conflicting entries in one file are rejected; repetition across files is allowed.
 
 ```text
-luci
-dnsmasq-full
--dnsmasq
+# mesh.pkg
+batctl-full
+kmod-batman-adv
+luci-proto-batman-adv
+-wpad-basic-mbedtls
+wpad-mbedtls
 ```
 
-The builder validates malformed and duplicate package entries.
 
 ## `feeds`
 
 The `feeds` file is required in every profile, but its contents may be empty or comments only. Source profiles use it for additional OpenWrt feed declarations (`src-git`, `src-git-full`, `src-link`, or `src-cpy`); OpenWrt's default feeds come from the source tree and need no declaration. ImageBuilder profiles keep the file for the common layout but do not use it.
 
-For `release-patched` and `selective-source` profiles without `git-packages`, the builder updates configured feeds and asks OpenWrt to install the packages selected by name in `packages`; OpenWrt handles their feed dependencies. The author need not map each selected package to a feed. Feed indexing still scans the whole feed, so an unselected package such as `telegraf` can appear under `Collecting package info` without being installed in the source tree or included in the firmware. `full-source` registers all packages from its configured feeds; profiles with `git-packages` also register all feeds before importing those packages.
+For `release-patched` and `selective-source` profiles without `git-packages`, the builder updates configured feeds and asks OpenWrt to install the packages selected by name in the selected `.pkg` file; OpenWrt handles their feed dependencies. The author need not map each selected package to a feed. Feed indexing still scans the whole feed, so an unselected package such as `telegraf` can appear under `Collecting package info` without being installed in the source tree or included in the firmware. `full-source` registers all packages from its configured feeds; profiles with `git-packages` also register all feeds before importing those packages.
 
 `FEED_NAMES` is an optional **setting** in `settings`, not a replacement for the required `feeds` file. If present, it limits feed updates (and `full-source` feed registration); omit it to update all configured feeds and let OpenWrt find selected packages by name. In non-full builds with `git-packages`, the builder ignores `FEED_NAMES` and updates all feeds.
 
@@ -216,7 +218,7 @@ Source profiles may import package directories directly from Git using:
 REPOSITORY [REF] [PATH]
 ```
 
-The package must still be selected through `packages` to enter the firmware.
+The package must still be selected through the selected `.pkg` file to enter the firmware.
 
 ## Embedded files
 
@@ -234,3 +236,8 @@ python3 tests/test_profile_catalog.py
 The normal validation workflow runs these checks automatically. The build workflow has a manually maintained `profile` choice list in `.github/workflows/build.yml`. Add, remove, or rename the corresponding option in the same pull request as a profile change; update the workflow default if needed. Catalog validation checks profile contents and names, but does not enforce which options are exposed in the build workflow.
 
 See [`profiles/README.md`](../profiles/README.md) for the contribution contract and [`docs/usage.md`](usage.md) for Docker commands.
+
+
+## Base and variant builds
+
+The legacy `packages` file is no longer supported. The base has no package overrides; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. Source builds use isolated work directories to avoid incompatible module reuse; no additional package dependency resolver is introduced.

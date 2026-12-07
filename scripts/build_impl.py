@@ -20,7 +20,9 @@ from urllib.parse import urljoin, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = ROOT / "profiles"
 WORK_DIR = ROOT / ".work"
-PROFILE_FILES = ("settings", "packages", "feeds", "git-packages")
+PROFILE_FILES = ("settings", "feeds", "git-packages")
+VARIANT_RE = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$")
+RESERVED_VARIANTS = {"all", "base", "vanilla"}
 SOURCE_KEYS = ("METHOD", "BUILD_MODE", "REPOSITORY", "REF", "TARGET", "SUBTARGET", "DEVICE")
 SOURCE_OPTIONAL_KEYS = ("BASE_REF", "SDK", "SDK_URL", "FEED_NAMES")
 IMAGEBUILDER_KEYS = ("METHOD", "IMAGEBUILDER_URL", "DEVICE")
@@ -127,7 +129,7 @@ def parse_settings(path):
         raise BuilderError(f"{path}: METHOD must be source or imagebuilder")
 
     required = SOURCE_KEYS if method == "source" else IMAGEBUILDER_KEYS
-    allowed = set(required)
+    allowed = set(required) | {"BUILD_BASE", "VARIANTS"}
     if method == "source":
         allowed.update(SOURCE_OPTIONAL_KEYS)
     unknown = set(values) - allowed
@@ -137,6 +139,8 @@ def parse_settings(path):
     if missing:
         raise BuilderError(f"{path}: missing required keys: {', '.join(missing)}")
 
+    if values.get("BUILD_BASE", "true") not in ("true", "false"):
+        raise BuilderError(f"{path}: BUILD_BASE must be true or false")
     if method == "source":
         mode = values["BUILD_MODE"]
         if mode not in BUILD_MODES:
@@ -173,11 +177,48 @@ def parse_packages(path):
             continue
         excluded = line.startswith("-")
         package = line[1:].strip() if excluded else line
-        if not package or any(char.isspace() for char in package) or package in seen:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", package) or package in seen:
             raise BuilderError(f"{path}:{number}: invalid or duplicate package '{line}'")
         seen.add(package)
         (exclude if excluded else include).append(package)
     return include, exclude
+
+
+def variant_files(profile_dir):
+    variants = {}
+    if (profile_dir / "packages").exists():
+        raise BuilderError(f"{profile_dir}: legacy packages file is not supported; use named .pkg files")
+    for path in sorted(profile_dir.glob("*.pkg")):
+        name = path.stem
+        if path.is_symlink() or not path.is_file() or not VARIANT_RE.fullmatch(name) or name in RESERVED_VARIANTS:
+            raise BuilderError(f"{path}: invalid variant file")
+        variants[name] = parse_packages(path)
+    return variants
+
+
+def build_plan(profile_dir, settings, override=None):
+    available = variant_files(profile_dir)
+    value = settings.get("VARIANTS", "")
+    names = [name.strip() for name in value.split(",")] if value else []
+    if names == ["all"]:
+        names = list(available)
+        if not names:
+            raise BuilderError(f"{profile_dir}: VARIANTS=all but no .pkg files exist")
+    if len(names) != len(set(names)) or any(name not in available for name in names):
+        raise BuilderError(f"{profile_dir}: invalid or duplicate VARIANTS: {value}")
+    plan = ([("base", [], [])] if settings.get("BUILD_BASE", "true") == "true" else [])
+    plan.extend((name, *available[name]) for name in names)
+    if not plan:
+        raise BuilderError(f"{profile_dir}: no builds enabled")
+    if override is not None:
+        if override == "all":
+            return [("base", [], [])] + [(name, *packages) for name, packages in available.items()]
+        if override == "base":
+            return [("base", [], [])]
+        if override not in available:
+            raise BuilderError(f"{profile_dir}: unknown variant {override}")
+        return [(override, *available[override])]
+    return plan
 
 
 def parse_simple_list(path):
@@ -231,7 +272,7 @@ def validate_profile_dir(profile_dir):
     if missing:
         raise BuilderError(f"{profile_dir}: missing files: {', '.join(missing)}")
     settings = parse_settings(profile_dir / "settings")
-    parse_packages(profile_dir / "packages")
+    build_plan(profile_dir, settings)
     if settings["METHOD"] == "source":
         parse_feed_names(settings.get("FEED_NAMES"))
         parse_feeds(profile_dir / "feeds")
@@ -1187,8 +1228,7 @@ def write_info(output, lines):
     (output / "BUILD_INFO").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def build_source(profile_name, profile_dir, settings, source_ref, output, jobs):
-    include, exclude = parse_packages(profile_dir / "packages")
+def build_source(profile_name, profile_dir, settings, source_ref, output, jobs, include, exclude):
     full = settings["BUILD_MODE"] == "full-source"
     source_dir, ref, feeds, base_commit = prepare_source(profile_name, profile_dir, settings, source_ref, include, full=full)
     sdk, sdk_url, sdk_mode = prepare_sdk(profile_name, settings)
@@ -1337,9 +1377,8 @@ def copy_local_apks(source_dir, imagebuilder_dir, allowed_packages):
     return copied
 
 
-def build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs):
+def build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs, include, exclude):
     """Build patched packages with the official SDK and assemble with official IB."""
-    include, exclude = parse_packages(profile_dir / "packages")
     targets = parse_simple_list(profile_dir / "source-build-targets")
 
     source_dir, ref, feeds, base_commit = prepare_source(
@@ -1421,8 +1460,7 @@ def build_release_patched(profile_name, profile_dir, settings, source_ref, outpu
     ])
 
 
-def build_imagebuilder(profile_name, profile_dir, settings, output):
-    include, exclude = parse_packages(profile_dir / "packages")
+def build_imagebuilder(profile_name, profile_dir, settings, output, include, exclude):
     imagebuilder_dir = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
     prepare_output(output)
     package_args = include + [f"-{package}" for package in exclude]
@@ -1433,17 +1471,27 @@ def build_imagebuilder(profile_name, profile_dir, settings, output):
     write_info(output, [f"PROFILE={profile_name}", "METHOD=imagebuilder", "BUILD_MODE=imagebuilder", f"IMAGEBUILDER_URL={settings['IMAGEBUILDER_URL']}", f"DEVICE={settings['DEVICE']}"])
 
 
-def build(profile_name, source_ref, output, jobs):
+def build(profile_name, source_ref, output, jobs, variant=None):
     output = workspace_path(output).resolve()
     profile_dir = resolve_profile(profile_name)
     validate_profile_dir(profile_dir)
     settings = parse_settings(profile_dir / "settings")
-    if settings["METHOD"] == "imagebuilder":
-        build_imagebuilder(profile_name, profile_dir, settings, output)
-    elif settings["BUILD_MODE"] == "release-patched":
-        build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs)
-    else:
-        build_source(profile_name, profile_dir, settings, source_ref, output, jobs)
+    plan = build_plan(profile_dir, settings, variant)
+    prepare_output(output)
+    for name, include, exclude in plan:
+        build_id = profile_name if name == "base" else f"{profile_name}-{name}"
+        destination = output / build_id
+        print(f"Building {build_id}", flush=True)
+        if settings["METHOD"] == "imagebuilder":
+            build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude)
+        elif settings["BUILD_MODE"] == "release-patched":
+            build_release_patched(build_id, profile_dir, settings, source_ref, destination, jobs, include, exclude)
+        else:
+            build_source(build_id, profile_dir, settings, source_ref, destination, jobs, include, exclude)
+        info = destination / "BUILD_INFO"
+        previous = info.read_text(encoding="utf-8").splitlines()
+        previous = [line for line in previous if not line.startswith(("PROFILE=", "INCLUDE_PACKAGES=", "EXCLUDE_PACKAGES="))]
+        write_info(destination, [f"PROFILE={profile_name}", f"BUILD_ID={build_id}", f"VARIANT={name}", f"INCLUDE_PACKAGES={' '.join(include)}", f"EXCLUDE_PACKAGES={' '.join(exclude)}", *previous])
 
 
 def main():
@@ -1455,6 +1503,7 @@ def main():
     build_cmd = commands.add_parser("build")
     build_cmd.add_argument("--profile", required=True)
     build_cmd.add_argument("--source-ref")
+    build_cmd.add_argument("--variant", help="Override settings: base, all, or one .pkg name")
     build_cmd.add_argument("--output", default="artifact")
     build_cmd.add_argument("--jobs", type=int, default=max(os.cpu_count() or 1, 1))
     build_cmd.add_argument("--verbosity", choices=VERBOSITY_MAP, default="normal")
@@ -1483,7 +1532,7 @@ def main():
                 CACHE_DIR.mkdir(parents=True, exist_ok=True)
                 print(f"Persistent local cache: {CACHE_DIR}", flush=True)
             MAKE_VERBOSITY = VERBOSITY_MAP[args.verbosity]
-            build(args.profile, args.source_ref, Path(args.output), args.jobs)
+            build(args.profile, args.source_ref, Path(args.output), args.jobs, args.variant)
     except (BuilderError, subprocess.CalledProcessError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

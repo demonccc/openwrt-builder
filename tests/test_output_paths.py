@@ -15,7 +15,7 @@ class OutputPathTests(unittest.TestCase):
     def test_build_resolves_relative_output_from_workspace(self):
         profile_dir = ROOT / "profiles" / "demo"
 
-        with patch.object(BUILDER, "resolve_profile", return_value=profile_dir), patch.object(
+        with patch.object(BUILDER, "prepare_output"), patch.object(BUILDER.Path, "read_text", return_value="PROFILE=demo\n"), patch.object(BUILDER, "write_info"), patch.object(BUILDER, "resolve_profile", return_value=profile_dir), patch.object(
             BUILDER, "validate_profile_dir"
         ), patch.object(
             BUILDER, "parse_settings", return_value={"METHOD": "imagebuilder"}
@@ -28,7 +28,8 @@ class OutputPathTests(unittest.TestCase):
             "demo",
             profile_dir,
             {"METHOD": "imagebuilder"},
-            (BUILDER.ROOT / "artifact").resolve(),
+            (BUILDER.ROOT / "artifact" / "demo").resolve(),
+            [], [],
         )
 
 

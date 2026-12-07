@@ -9,3 +9,6 @@
 METHOD=imagebuilder
 IMAGEBUILDER_URL=https://downloads.openwrt.org/releases/25.12.6/targets/ipq40xx/generic/openwrt-imagebuilder-25.12.6-ipq40xx-generic.Linux-x86_64.tar.zst
 DEVICE=linksys_whw03v2
+
+BUILD_BASE=false
+VARIANTS=ccc

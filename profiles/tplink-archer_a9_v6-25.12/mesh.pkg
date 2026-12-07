@@ -1,0 +1,8 @@
+# Wireless
+-wpad-basic-mbedtls
+wpad-mbedtls
+
+# Mesh
+batctl-full
+kmod-batman-adv
+luci-proto-batman-adv

@@ -18,6 +18,10 @@ on:
           - generic-x86_64-25.12.5
           - generic-x86_64-25.12.6
           - generic-x86_64-snapshot
+      variant:
+        description: Optional override (base, all, or a .pkg name)
+        required: false
+        type: string
       builder_image:
         description: Docker image used as the OpenWrt build environment
         required: true
@@ -64,12 +68,15 @@ jobs:
         env:
           PROFILE: ${{ inputs.profile }}
           VERBOSITY: ${{ inputs.verbosity }}
+          VARIANT: ${{ inputs.variant }}
         run: |
+          set --
+          if [ -n "$VARIANT" ]; then set -- --variant "$VARIANT"; fi
           python3 scripts/build.py build \
             --profile "$PROFILE" \
             --output artifact \
             --jobs "$(nproc)" \
-            --verbosity "$VERBOSITY"
+            --verbosity "$VERBOSITY" "$@"
 
       - name: Upload firmware artifact
         if: success()
@@ -87,7 +94,13 @@ jobs:
           PROFILE: ${{ inputs.profile }}
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          tag="${PROFILE}-$(date -u +'%Y.%m.%d-%H%M')-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" artifact/* \
-            --title "OpenWrt ${PROFILE}" \
-            --notes-file artifact/BUILD_INFO
+          stamp="$(date -u +'%Y.%m.%d-%H%M')-${GITHUB_RUN_NUMBER}"
+          for dir in artifact/*/; do
+            test -f "${dir}BUILD_INFO"
+            id="$(basename "$dir")"
+            suffix="${id#"$PROFILE"}"
+            tag="${PROFILE}-${stamp}${suffix}"
+            gh release create "$tag" "$dir"* \
+              --title "OpenWrt ${id}" \
+              --notes-file "${dir}BUILD_INFO"
+          done

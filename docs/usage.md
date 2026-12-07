@@ -177,7 +177,7 @@ docker run --rm `
 After a build, inspect the boundary:
 
 ```bash
-grep -E '^(SOURCE_BUILD_TARGETS|SOURCE_BUILD_PACKAGES|SDK_REGISTERED_SOURCE_ROOTS|SDK_BUILD_TARGETS|PACKAGE_BUILD_ENV|IMAGE_ASSEMBLY_ENV|KMOD_POLICY|CUSTOM_APK_PACKAGES|DEVICE_KERNEL_BASE|DEVICE_KERNEL_ARTIFACT|DEVICE_KERNEL_IN_IMAGEBUILDER|INCLUDE_PACKAGES|EXCLUDE_PACKAGES|FEED_NAMES|UNCHANGED_PACKAGES)=' artifact/BUILD_INFO
+grep -E '^(SOURCE_BUILD_TARGETS|SOURCE_BUILD_PACKAGES|SDK_REGISTERED_SOURCE_ROOTS|SDK_BUILD_TARGETS|PACKAGE_BUILD_ENV|IMAGE_ASSEMBLY_ENV|KMOD_POLICY|CUSTOM_APK_PACKAGES|DEVICE_KERNEL_BASE|DEVICE_KERNEL_ARTIFACT|DEVICE_KERNEL_IN_IMAGEBUILDER|INCLUDE_PACKAGES|EXCLUDE_PACKAGES|FEED_NAMES|UNCHANGED_PACKAGES)=' artifact/<build-id>/BUILD_INFO
 ```
 
 Use the log together with `BUILD_INFO`:
@@ -232,3 +232,8 @@ docker run --rm \
 ```
 
 When a profile uses an explicit `SDK_URL`, the caller remains responsible for compatibility between that SDK and a temporary overridden source ref.
+
+
+## Base and variant builds
+
+The legacy `packages` file is no longer supported. The base has no package overrides; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. Source builds use isolated work directories to avoid incompatible module reuse; no additional package dependency resolver is introduced.

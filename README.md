@@ -71,3 +71,8 @@ The build workflow has a manually maintained `profile` choice dropdown. When add
 ## License
 
 MIT
+
+
+## Base and variant builds
+
+The legacy `packages` file is no longer supported. The base has no package overrides; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. Source builds use isolated work directories to avoid incompatible module reuse; no additional package dependency resolver is introduced.

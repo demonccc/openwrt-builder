@@ -1,0 +1,16 @@
+# Networking
+-dnsmasq
+dnsmasq-full
+ip-full
+iptables-nft
+
+# USB storage
+kmod-usb-storage
+kmod-usb-storage-uas
+
+# MQTT
+mosquitto-nossl
+mosquitto-client-nossl
+
+# Utilities
+wget-ssl

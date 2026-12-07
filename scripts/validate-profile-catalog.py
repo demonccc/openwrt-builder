@@ -15,7 +15,7 @@ PROFILE_ID_RE = re.compile(
 RELEASE_REF_RE = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 STABLE_REF_RE = re.compile(r"^openwrt-(\d+\.\d+)(?:$|[-.].*)")
 RELEASE_URL_RE = re.compile(r"/releases/(\d+\.\d+\.\d+)/")
-REQUIRED_FILES = {"README.md", "settings", "packages", "feeds", "git-packages"}
+REQUIRED_FILES = {"README.md", "settings", "feeds", "git-packages"}
 OPTIONAL_ENTRIES = {"source-build-targets", "files"}
 
 
@@ -58,7 +58,7 @@ def validate_profile_layout(profile_dir: Path, settings: dict[str, str]) -> None
     missing = sorted(REQUIRED_FILES - entries.keys())
     if missing:
         fail(f"{profile_dir}: missing catalog files: {', '.join(missing)}")
-    unknown = sorted(set(entries) - REQUIRED_FILES - OPTIONAL_ENTRIES)
+    unknown = sorted(name for name in set(entries) - REQUIRED_FILES - OPTIONAL_ENTRIES if not name.endswith(".pkg"))
     if unknown:
         fail(f"{profile_dir}: unsupported profile entries: {', '.join(unknown)}")
     for name in REQUIRED_FILES | {"source-build-targets"}:

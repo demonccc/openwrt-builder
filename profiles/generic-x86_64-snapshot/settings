@@ -7,3 +7,6 @@ TARGET=x86
 SUBTARGET=64
 DEVICE=generic
 SDK=none
+
+BUILD_BASE=true
+VARIANTS=mesh,extended

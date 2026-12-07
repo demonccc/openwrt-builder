@@ -29,7 +29,6 @@ class ReleasePatchedExplicitBoundaryTests(unittest.TestCase):
             def stub(name, **kwargs):
                 return stack.enter_context(patch.object(BUILDER, name, **kwargs))
 
-            stub("parse_packages", return_value=(["base-files", package], []))
             stub("parse_simple_list", return_value=[declared_target])
             stub("prepare_source", return_value=(source, "patch-ref", [], "base-commit"))
             feed_install = stub("install_feed_packages")
@@ -51,7 +50,7 @@ class ReleasePatchedExplicitBoundaryTests(unittest.TestCase):
             generated = stub("generated_imagebuilder")
             compile_source = stub("compile_without_dependencies")
 
-            BUILDER.build_release_patched("sample", profile, settings, None, root / "out", 2)
+            BUILDER.build_release_patched("sample", profile, settings, None, root / "out", 2, ["base-files", package], [])
 
         sdk_targets.assert_called_once_with(source, sdk, [declared_target], [package])
         feed_install.assert_called_once_with(

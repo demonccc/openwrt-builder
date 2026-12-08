@@ -26,3 +26,8 @@ A dependency appearing in an SDK or kmod preparation log is not automatically a 
 Adding a package can therefore expand the build when its `DEPENDS` or `PKG_BUILD_DEPENDS` pulls more of the package graph into the SDK. That is expected if the final `CUSTOM_APK_PACKAGES` list remains within the declared boundary. If unrelated userspace is copied as custom output, inspect the package metadata and `source-build-targets`; do not add the entire dependency closure there.
 
 See [the usage troubleshooting guide](usage.md#dependency-expansion-and-troubleshooting) for the commands and the expected/suspicious cases.
+
+
+## Shared build preparation
+
+For `release-patched`, the builder prepares one source checkout, feed set, official SDK and ImageBuilder per invocation. Each selected firmware receives an independent OpenWrt configuration; metadata resolves its explicit source-target outputs. The SDK compiles the union of those explicit outputs once, not the union of all runtime packages. The kernel source download is restricted to the device DTS pipeline. The patched device kernel is prepared once. Each image receives only its own custom APK selection; the original ImageBuilder package contents are restored between images. Other runtime packages remain official binary packages. The standalone ImageBuilder method also shares its extracted ImageBuilder between variants. Full-source and selective-source still isolate build configurations. The workflow enables the download cache across runs; moving snapshot archives bypass persistent URL caching.

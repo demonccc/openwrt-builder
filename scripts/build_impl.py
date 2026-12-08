@@ -369,7 +369,7 @@ def download_archive(url, destination, filename, label):
     if destination.exists():
         shutil.rmtree(destination)
     destination.mkdir(parents=True)
-    cached = cache_archive_path(url)
+    cached = cache_archive_path(url) if "/snapshots/" not in urlparse(url).path else None
     if cached and cached.is_file() and cached.stat().st_size:
         archive = cached
         print(f"Cache hit for {label}: {archive}", flush=True)
@@ -1377,91 +1377,101 @@ def copy_local_apks(source_dir, imagebuilder_dir, allowed_packages):
     return copied
 
 
-def build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs, include, exclude):
-    """Build patched packages with the official SDK and assemble with official IB."""
+def build_release_patched_variants(profile_name, profile_dir, settings, source_ref, builds, jobs):
+    """Resolve each firmware separately, then compile the explicit APK union once."""
     targets = parse_simple_list(profile_dir / "source-build-targets")
-
     source_dir, ref, feeds, base_commit = prepare_source(
         profile_name, profile_dir, settings, source_ref, [], full=False
     )
-    install_feed_packages(source_dir, include, [], full=False, feed_names=feeds)
-
+    includes = list(dict.fromkeys(p for _, inc, _, _ in builds for p in inc))
+    install_feed_packages(source_dir, includes, [], full=False, feed_names=feeds)
     sdk, sdk_url, sdk_mode = prepare_sdk(profile_name, settings)
     if not sdk:
-        raise BuilderError(
-            "release-patched requires an official SDK; use SDK=auto or SDK_URL"
-        )
-
+        raise BuilderError("release-patched requires an official SDK; use SDK=auto or SDK_URL")
     files = copy_files(profile_dir, source_dir / "files")
-    write_config(source_dir, settings, include, exclude, imagebuilder=True)
-    run(["make", "defconfig"], cwd=source_dir)
-
-    explicit_packages = resolve_selected_packages_for_targets(source_dir, targets)
-    if not explicit_packages:
-        raise BuilderError("release-patched source-build-targets selected no packages")
-
-    # Same boundary as AudioWRT: the exact-release SDK is the package compiler.
-    # Runtime dependencies stay official; only explicitly patched source roots
-    # are registered and compiled from the custom checkout.
+    selections = []
+    for build_id, include, exclude, output in builds:
+        write_config(source_dir, settings, include, exclude, imagebuilder=True)
+        run(["make", "defconfig"], cwd=source_dir)
+        explicit = resolve_selected_packages_for_targets(source_dir, targets)
+        if not explicit:
+            raise BuilderError("release-patched source-build-targets selected no packages")
+        selections.append(explicit)
+    explicit_union = list(dict.fromkeys(p for selected in selections for p in selected))
     install_sdk_state(source_dir, sdk)
-    download_sources(source_dir, jobs, sdk)
+    # DTS preparation needs the kernel source; SDK targets manage their own
+    # source downloads and genuine build dependencies. No blanket package/download.
+    run(["make", "target/linux/download", "NO_DEPS=1", f"-j{jobs}"], cwd=source_dir)
     sdk_registered_targets, sdk_build_targets = prepare_sdk_source_targets(
-        source_dir, sdk, targets, explicit_packages
+        source_dir, sdk, targets, explicit_union
     )
     compile_sdk_source_targets(sdk, sdk_build_targets, jobs)
-
-    # Same final assembly model as AudioWRT: start from the official exact-
-    # release ImageBuilder and inject only our locally built artifacts.
     official_ib = prepare_official_base_imagebuilder(settings, profile_name)
-    copied_custom_packages = copy_local_apks(
-        sdk, official_ib, explicit_packages
-    )
-
-    device_kernel = prepare_device_kernel_artifact(
-        source_dir, settings, jobs, official_ib=official_ib
-    )
+    device_kernel = prepare_device_kernel_artifact(source_dir, settings, jobs, official_ib=official_ib)
     injected_device_kernel = inject_device_kernel_into_official_imagebuilder(
         device_kernel, source_dir, official_ib
     )
+    local_dir = official_ib / "packages"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    for (build_id, include, exclude, output), explicit_packages in zip(builds, selections):
+        # Preserve the original ImageBuilder APKs and prevent a variant's custom
+        # APKs leaking into the next image. Do not remove cached official downloads.
+        before = {p.name for p in local_dir.glob("*.apk")}
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp)
+            for path in local_dir.glob("*.apk"):
+                if any(apk_matches_package(path.name, p) for p in explicit_packages):
+                    shutil.copy2(path, saved / path.name)
+            try:
+                copied_custom_packages = copy_local_apks(sdk, official_ib, explicit_packages)
+                prepare_output(output)
+                package_args = include + [f"-{p}" for p in exclude]
+                command = ["make", "image", f"PROFILE={settings['DEVICE']}",
+                           f"PACKAGES={' '.join(package_args)}", f"BIN_DIR={output}"]
+                if files:
+                    command.append(f"FILES={(source_dir / 'files').resolve()}")
+                run(command, cwd=official_ib)
+            finally:
+                for path in local_dir.glob("*.apk"):
+                    if any(apk_matches_package(path.name, p) for p in explicit_packages):
+                        if path.name not in before or (saved / path.name).exists():
+                            path.unlink()
+                for path in saved.iterdir():
+                    shutil.copy2(path, local_dir / path.name)
+        write_info(output, [
+            f"PROFILE={build_id}",
+            "METHOD=source",
+            "BUILD_MODE=release-patched",
+            f"REF={ref}",
+            f"BASE_REF={settings['BASE_REF']}",
+            f"SDK_MODE={sdk_mode}",
+            f"SDK_URL={sdk_url or 'none'}",
+            "PACKAGE_BUILD_ENV=official-sdk",
+            "IMAGE_ASSEMBLY_ENV=official-imagebuilder",
+            f"SOURCE_BUILD_TARGETS={' '.join(targets)}",
+            f"SOURCE_BUILD_PACKAGES={' '.join(explicit_packages)}",
+            f"SDK_REGISTERED_SOURCE_ROOTS={' '.join(sdk_registered_targets) if sdk_registered_targets else 'none'}",
+            f"SDK_BUILD_TARGETS={' '.join(sdk_build_targets) if sdk_build_targets else 'none'}",
+            "KMOD_POLICY=official-base-unless-explicit-source-target",
+            f"CUSTOM_APK_PACKAGES={' '.join(copied_custom_packages)}",
+            "DEVICE_KERNEL_BASE=official-exact-release-vmlinux",
+            f"DEVICE_KERNEL_ARTIFACT={device_kernel.name}",
+            f"DEVICE_KERNEL_IN_IMAGEBUILDER={injected_device_kernel}",
+            f"INCLUDE_PACKAGES={' '.join(include)}",
+            f"EXCLUDE_PACKAGES={' '.join(exclude)}",
+            f"FEED_NAMES={' '.join(feeds) if feeds else 'all'}",
+            "UNCHANGED_PACKAGES=official-base-release",
+        ])
 
-    prepare_output(output)
-    package_args = include + [f"-{package}" for package in exclude]
-    command = [
-        "make", "image", f"PROFILE={settings['DEVICE']}",
-        f"PACKAGES={' '.join(package_args)}", f"BIN_DIR={output}",
-    ]
-    if files:
-        command.append(f"FILES={(source_dir / 'files').resolve()}")
-    run(command, cwd=official_ib)
 
-    write_info(output, [
-        f"PROFILE={profile_name}",
-        "METHOD=source",
-        "BUILD_MODE=release-patched",
-        f"REF={ref}",
-        f"BASE_REF={settings['BASE_REF']}",
-        f"SDK_MODE={sdk_mode}",
-        f"SDK_URL={sdk_url or 'none'}",
-        "PACKAGE_BUILD_ENV=official-sdk",
-        "IMAGE_ASSEMBLY_ENV=official-imagebuilder",
-        f"SOURCE_BUILD_TARGETS={' '.join(targets)}",
-        f"SOURCE_BUILD_PACKAGES={' '.join(explicit_packages)}",
-        f"SDK_REGISTERED_SOURCE_ROOTS={' '.join(sdk_registered_targets) if sdk_registered_targets else 'none'}",
-        f"SDK_BUILD_TARGETS={' '.join(sdk_build_targets) if sdk_build_targets else 'none'}",
-        "KMOD_POLICY=official-base-unless-explicit-source-target",
-        f"CUSTOM_APK_PACKAGES={' '.join(copied_custom_packages)}",
-        "DEVICE_KERNEL_BASE=official-exact-release-vmlinux",
-        f"DEVICE_KERNEL_ARTIFACT={device_kernel.name}",
-        f"DEVICE_KERNEL_IN_IMAGEBUILDER={injected_device_kernel}",
-        f"INCLUDE_PACKAGES={' '.join(include)}",
-        f"EXCLUDE_PACKAGES={' '.join(exclude)}",
-        f"FEED_NAMES={' '.join(feeds) if feeds else 'all'}",
-        "UNCHANGED_PACKAGES=official-base-release",
-    ])
+def build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs, include, exclude):
+    build_release_patched_variants(profile_name, profile_dir, settings, source_ref,
+                                   [(profile_name, include, exclude, output)], jobs)
 
 
-def build_imagebuilder(profile_name, profile_dir, settings, output, include, exclude):
-    imagebuilder_dir = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
+def build_imagebuilder(profile_name, profile_dir, settings, output, include, exclude, imagebuilder_dir=None):
+    if imagebuilder_dir is None:
+        imagebuilder_dir = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
     prepare_output(output)
     package_args = include + [f"-{package}" for package in exclude]
     command = ["make", "image", f"PROFILE={settings['DEVICE']}", f"PACKAGES={' '.join(package_args)}", f"BIN_DIR={output}"]
@@ -1478,12 +1488,23 @@ def build(profile_name, source_ref, output, jobs, variant=None):
     settings = parse_settings(profile_dir / "settings")
     plan = build_plan(profile_dir, settings, variant)
     prepare_output(output)
-    for name, include, exclude in plan:
-        build_id = profile_name if name == "base" else f"{profile_name}-{name}"
+    builds = [(profile_name if name == "base" else f"{profile_name}-{name}", include, exclude) for name, include, exclude in plan]
+    shared_ib = None
+    if settings["METHOD"] == "imagebuilder" and len(builds) > 1:
+        shared_ib = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
+    patched_batch = settings.get("BUILD_MODE") == "release-patched" and len(builds) > 1
+    if patched_batch:
+        build_release_patched_variants(profile_name, profile_dir, settings, source_ref, [(bid, inc, exc, output / bid) for bid, inc, exc in builds], jobs)
+    for (name, include, exclude), (build_id, _, _) in zip(plan, builds):
         destination = output / build_id
         print(f"Building {build_id}", flush=True)
-        if settings["METHOD"] == "imagebuilder":
-            build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude)
+        if patched_batch:
+            pass
+        elif settings["METHOD"] == "imagebuilder":
+            if shared_ib is None:
+                build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude)
+            else:
+                build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude, shared_ib)
         elif settings["BUILD_MODE"] == "release-patched":
             build_release_patched(build_id, profile_dir, settings, source_ref, destination, jobs, include, exclude)
         else:

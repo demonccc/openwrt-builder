@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import os
 import re
 import shlex
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from html import unescape
 from pathlib import Path
@@ -370,27 +372,45 @@ def download_archive(url, destination, filename, label):
         shutil.rmtree(destination)
     destination.mkdir(parents=True)
     cached = cache_archive_path(url) if "/snapshots/" not in urlparse(url).path else None
-    if cached and cached.is_file() and cached.stat().st_size:
-        archive = cached
-        print(f"Cache hit for {label}: {archive}", flush=True)
-    else:
-        archive = cached or (destination / filename)
-        archive.parent.mkdir(parents=True, exist_ok=True)
-        temporary = archive.with_name(archive.name + ".part")
-        temporary.unlink(missing_ok=True)
-        print(f"Downloading {label}: {url}", flush=True)
-        try:
-            with urllib.request.urlopen(url) as response, temporary.open("wb") as handle:
-                shutil.copyfileobj(response, handle)
-            temporary.replace(archive)
-        finally:
-            temporary.unlink(missing_ok=True)
-        if cached:
-            print(f"Cached {label}: {archive}", flush=True)
+    archive = cached or (destination / filename)
+    archive.parent.mkdir(parents=True, exist_ok=True)
     extracted = destination / "extract"
-    extracted.mkdir()
-    run(["tar", "--zstd", "-xf", str(archive), "-C", str(extracted)])
-    return extracted
+    for attempt in range(1, 4):
+        temporary = None
+        try:
+            if cached and cached.is_file() and cached.stat().st_size:
+                candidate = cached
+                print(f"Cache hit for {label}: {archive}", flush=True)
+            else:
+                fd, name = tempfile.mkstemp(prefix=archive.name + ".", suffix=".part", dir=archive.parent)
+                os.close(fd)
+                temporary = Path(name)
+                print(f"Downloading {label} (attempt {attempt}/3): {url}", flush=True)
+                with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as handle:
+                    shutil.copyfileobj(response, handle)
+                    expected = response.headers.get("Content-Length")
+                if not temporary.stat().st_size or (expected is not None and temporary.stat().st_size != int(expected)):
+                    raise BuilderError(f"Incomplete download for {label}")
+                candidate = temporary
+            extracted.mkdir()
+            # Successful extraction validates the archive before publishing it.
+            run(["tar", "--zstd", "-xf", str(candidate), "-C", str(extracted)])
+            if temporary is not None:
+                temporary.replace(archive)
+                if cached:
+                    print(f"Cached validated {label}: {archive}", flush=True)
+            return extracted
+        except (OSError, ValueError, BuilderError, subprocess.CalledProcessError, http.client.HTTPException) as exc:
+            if temporary is None and cached:
+                cached.unlink(missing_ok=True)
+            shutil.rmtree(extracted, ignore_errors=True)
+            print(f"{label} attempt {attempt}/3 failed: {exc}", flush=True)
+            if attempt == 3:
+                raise BuilderError(f"Unable to download and extract {label} after 3 attempts") from exc
+            time.sleep(2 ** attempt)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 def exact_release(ref):

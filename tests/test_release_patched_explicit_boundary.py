@@ -98,7 +98,7 @@ class ReleasePatchedExplicitBoundaryTests(unittest.TestCase):
             sdk_targets = stub("prepare_sdk_source_targets", return_value=([declared_target], [declared_target]))
             sdk_compile = stub("compile_sdk_source_targets")
             prepare_ib = stub("prepare_official_base_imagebuilder", return_value=official_ib)
-            copied_apks = stub("copy_local_apks", return_value=[package])
+            copied_apks = stub("copy_local_apks", side_effect=[[package], [package, "kmod-extra"]])
             kernel = stub("prepare_device_kernel_artifact", return_value=device_kernel)
             inject_kernel = stub("inject_device_kernel_into_official_imagebuilder", return_value=injected_kernel)
             stub("prepare_output")

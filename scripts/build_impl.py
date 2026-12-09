@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.client
+import json
 import os
 import re
 import shlex
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import urllib.error
 from html import unescape
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -1501,12 +1503,97 @@ def build_imagebuilder(profile_name, profile_dir, settings, output, include, exc
     write_info(output, [f"PROFILE={profile_name}", "METHOD=imagebuilder", "BUILD_MODE=imagebuilder", f"IMAGEBUILDER_URL={settings['IMAGEBUILDER_URL']}", f"DEVICE={settings['DEVICE']}"])
 
 
+SELECTOR_URL = "https://firmware-selector.openwrt.org/"
+SELECTOR_FALLBACK = "https://raw.githubusercontent.com/openwrt/firmware-selector-openwrt-org/main/www/"
+
+
+def selector_read(url):
+    with urllib.request.urlopen(url, timeout=15) as response:
+        data = response.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise BuilderError(f"Firmware Selector response too large: {url}")
+    return data.decode("utf-8")
+
+
+def validate_selector_packages(value):
+    if not isinstance(value, list) or any(
+        not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", p)
+        for p in value
+    ):
+        raise BuilderError("Invalid Firmware Selector package list")
+    return list(dict.fromkeys(value))
+
+
+def parse_selector_config(raw):
+    # Remove comments without modifying quoted strings (including URLs).
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/|//[^\n]*', re.S)
+    clean = tokens.sub(lambda m: " " if m.group().startswith("/") else m.group(), raw)
+    match = re.search(r"\basu_extra_packages\s*:\s*(\[[^\]]*\])", clean)
+    if not match:
+        raise BuilderError("Firmware Selector config lacks asu_extra_packages")
+    return validate_selector_packages(json.loads(match.group(1)))
+
+
+def selector_extras(device):
+    cache = CACHE_DIR / "selector-extras.json" if CACHE_DIR else None
+    errors = []
+    for base in (SELECTOR_URL, SELECTOR_FALLBACK):
+        try:
+            extras = parse_selector_config(selector_read(base + "config.js"))
+            source = base + "config.js"
+            break
+        except (OSError, ValueError, BuilderError, http.client.HTTPException) as exc:
+            errors.append(str(exc))
+    else:
+        if not cache or not cache.is_file():
+            raise BuilderError("Cannot resolve Firmware Selector extras: " + "; ".join(errors))
+        try:
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+            extras = validate_selector_packages(saved["packages"])
+            source = "cache:" + saved["source"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise BuilderError("Invalid cached Firmware Selector extras") from exc
+    if cache and not source.startswith("cache:"):
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache.parent, delete=False) as f:
+            json.dump({"packages": extras, "source": source}, f)
+            temp = Path(f.name)
+        temp.replace(cache)
+    device_url = SELECTOR_URL + "device_packages.json"
+    try:
+        mapping = json.loads(selector_read(device_url))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise BuilderError(f"Cannot read optional device package map: {exc}") from exc
+        mapping = {}
+        device_url += " (404)"
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise BuilderError(f"Cannot read optional device package map: {exc}") from exc
+    if not isinstance(mapping, dict):
+        raise BuilderError("Invalid Firmware Selector device package map")
+    candidates = [device, device.replace("_", ",", 1), device.replace(",", "_", 1)]
+    device_packages = []
+    for candidate in candidates:
+        if candidate in mapping:
+            device_packages = validate_selector_packages(mapping[candidate])
+            break
+    print(f"Firmware Selector extras: {' '.join(extras + device_packages)} ({source})", flush=True)
+    return extras, device_packages, source, device_url
+
+
+def apply_selector_extras(plan, extras):
+    return [(name, list(dict.fromkeys(p for p in extras + include if p not in exclude)), exclude)
+            for name, include, exclude in plan]
+
+
 def build(profile_name, source_ref, output, jobs, variant=None):
     output = workspace_path(output).resolve()
     profile_dir = resolve_profile(profile_name)
     validate_profile_dir(profile_dir)
     settings = parse_settings(profile_dir / "settings")
     plan = build_plan(profile_dir, settings, variant)
+    global_extras, device_extras, selector_source, device_source = selector_extras(settings['DEVICE'])
+    plan = apply_selector_extras(plan, global_extras + device_extras)
     prepare_output(output)
     builds = [(profile_name if name == "base" else f"{profile_name}-{name}", include, exclude) for name, include, exclude in plan]
     shared_ib = None
@@ -1532,7 +1619,7 @@ def build(profile_name, source_ref, output, jobs, variant=None):
         info = destination / "BUILD_INFO"
         previous = info.read_text(encoding="utf-8").splitlines()
         previous = [line for line in previous if not line.startswith(("PROFILE=", "INCLUDE_PACKAGES=", "EXCLUDE_PACKAGES="))]
-        write_info(destination, [f"PROFILE={profile_name}", f"BUILD_ID={build_id}", f"VARIANT={name}", f"INCLUDE_PACKAGES={' '.join(include)}", f"EXCLUDE_PACKAGES={' '.join(exclude)}", *previous])
+        write_info(destination, [f"PROFILE={profile_name}", f"BUILD_ID={build_id}", f"VARIANT={name}", f"SELECTOR_EXTRA_PACKAGES={' '.join(global_extras)}", f"SELECTOR_DEVICE_PACKAGES={' '.join(device_extras)}", f"SELECTOR_CONFIG_SOURCE={selector_source}", f"SELECTOR_DEVICE_SOURCE={device_source}", f"INCLUDE_PACKAGES={' '.join(include)}", f"EXCLUDE_PACKAGES={' '.join(exclude)}", *previous])
 
 
 def main():

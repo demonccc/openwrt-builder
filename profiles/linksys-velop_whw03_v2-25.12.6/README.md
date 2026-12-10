@@ -7,6 +7,13 @@ The public profile ID carries the device and exact OpenWrt version. `METHOD=imag
 
 ## Firmware outputs
 
-- `ccc.pkg`: device-specific custom configuration without a captive portal.
+- [`ccc.pkg`](ccc.pkg): upstream non-CT drivers/firmware, BATMAN-adv, full WPAD, firmware management, client steering, IRQ balancing and diagnostics.
 
-Variants are independent. See [profile reference](../../docs/profiles.md) for selection and release naming.
+```ini
+BUILD_BASE=false
+VARIANTS=ccc
+```
+
+Only CCC is produced by default. An explicit `--variant base` override can request a base image.
+
+Variants are independent. The outputs listed above are selected by `settings` when no override is supplied. See [variant configuration](../../docs/profiles.md#firmware-variants) and [build commands](../../docs/usage.md#select-firmware-variants).

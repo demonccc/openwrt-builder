@@ -15,7 +15,7 @@ The release boundary is intentional:
 
 This prevents a `release-patched` build from drifting into `selective-source` behavior. A package appearing in the SDK dependency log is not automatically a custom firmware package. Packages such as `hostapd`, `netifd`, `uci`, `ubus`, `libubox` and other unchanged userspace dependencies remain official release binaries.
 
-If adding an AudioWRT package causes additional compilation, inspect its `DEPENDS`/`PKG_BUILD_DEPENDS` and compare the SDK targets with `CUSTOM_APK_PACKAGES` in `BUILD_INFO`. Add a source root only when the dependency is patched or required for the custom ABI; do not copy the whole dependency closure into `source-build-targets`.
+If adding a package causes additional compilation, inspect its `DEPENDS`/`PKG_BUILD_DEPENDS` and compare the SDK targets with `CUSTOM_APK_PACKAGES` in `BUILD_INFO`. Add a source root only when the dependency is patched or required for the custom ABI; do not copy the whole dependency closure into `source-build-targets`.
 
 Use [the dependency troubleshooting guide](../../docs/usage.md#dependency-expansion-and-troubleshooting) for the detailed procedure.
 
@@ -28,7 +28,15 @@ For the moving OpenWrt 25.12 stable branch, use [`tplink-archer_a9_v6-25.12`](..
 
 ## Firmware outputs
 
-- Base: OpenWrt device defaults, with hardware patches when applicable.
-- `ccc.pkg`: device-specific custom configuration without a captive portal.
+- Base: OpenWrt target/device defaults plus dynamically resolved Firmware Selector extras, with hardware patches when applicable.
+- Base retains the upstream default ath10k-ct driver and firmware for 5 GHz.
+- [`ccc.pkg`](ccc.pkg): custom networking, upstream non-CT ath10k driver/firmware, BATMAN-adv, USB storage, MQTT and utilities; no OpenNDS.
 
-Variants are independent. See [profile reference](../../docs/profiles.md) for selection and release naming.
+Both outputs use the same QCN5502/ath9k hardware patch, and both receive Firmware Selector extras. Source preparation and explicit compilation are shared. The two images are assembled and published independently.
+
+```ini
+BUILD_BASE=true
+VARIANTS=ccc
+```
+
+Variants are independent. The outputs listed above are selected by `settings` when no override is supplied. See [variant configuration](../../docs/profiles.md#firmware-variants) and [build commands](../../docs/usage.md#select-firmware-variants).

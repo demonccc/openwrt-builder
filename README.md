@@ -6,7 +6,7 @@ The canonical explanation of build modes lives under [`docs/`](docs/). Public bu
 
 ## Profile IDs
 
-A profile records an OpenWrt version, selected packages, source repositories and image build settings. Its folder name is the public build ID. Names follow:
+A profile records a device, OpenWrt version, build strategy and optional package variants. Its folder name is the public profile ID. A single profile can produce multiple firmware images. Names follow:
 
 ```text
 <vendor>-<model>-<X.Y.Z|X.Y|snapshot>
@@ -37,16 +37,44 @@ The profile catalog is validated in CI. The validator checks required files, set
 
 `SDK` controls build tooling, not package scope. `release-patched` requires the exact-release SDK. See [`docs/profiles.md`](docs/profiles.md).
 
+## Firmware variants
+
+A profile defines how to build firmware. A variant defines which packages to add or remove from the base. These are independent concepts: any supported build mode can produce variants.
+
+The base contains the OpenWrt target and device defaults, plus extras resolved dynamically from the official Firmware Selector. Hardware patches declared by the profile also apply to the base. Each optional `<name>.pkg` file describes an independent package delta; variants do not inherit from each other.
+
+```ini
+# settings: generate Base and CCC
+BUILD_BASE=true
+VARIANTS=ccc
+```
+
+```text
+# example mesh.pkg
+-wpad-basic-mbedtls
+wpad-mbedtls
+batctl-full
+kmod-batman-adv
+luci-proto-batman-adv
+```
+
+Omit both settings to build only the base. Set `BUILD_BASE=false` to skip the base, or `VARIANTS=all` to select every named variant. Each output has its own firmware files, BUILD_INFO and GitHub Release. Base IDs have no variant suffix; custom IDs end in the file name (without `.pkg`).
+
+The builder shares preparation and explicit patched compilation across release-patched variants, and shares the ImageBuilder for ImageBuilder variants. Other source modes isolate their compilation configurations. See [variant configuration](docs/profiles.md#firmware-variants), [usage examples](docs/usage.md#select-firmware-variants) and the [profile catalog](profiles/README.md).
+
 ## Reference profiles
 
-| Profile | Mode | Purpose |
+| Profile | Build mode | Default outputs |
 | --- | --- | --- |
-| [`tplink-archer_a9_v6-25.12.5`](profiles/tplink-archer_a9_v6-25.12.5/) | `release-patched` | Archer A9 v6 on exact `v25.12.5 + QCN5502` |
-| [`tplink-archer_a9_v6-25.12`](profiles/tplink-archer_a9_v6-25.12/) | `selective-source` | Archer A9 v6 following the custom OpenWrt 25.12 stable-derived branch |
-| [`linksys-velop_whw03_v2-25.12.5`](profiles/linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Linksys Velop WHW03 v2 on OpenWrt 25.12.5 |
-| [`generic-x86_64-24.10.5`](profiles/generic-x86_64-24.10.5/) | ImageBuilder | Generic x86/64 on OpenWrt 24.10.5 |
-| [`generic-x86_64-25.12.5`](profiles/generic-x86_64-25.12.5/) | `selective-source` | Generic x86/64 on exact OpenWrt 25.12.5 source |
-| [`generic-x86_64-snapshot`](profiles/generic-x86_64-snapshot/) | `full-source` | Generic x86/64 following OpenWrt main |
+| [`tplink-archer_a9_v6-25.12.5`](profiles/tplink-archer_a9_v6-25.12.5/) | release-patched | Base |
+| [`tplink-archer_a9_v6-25.12.6`](profiles/tplink-archer_a9_v6-25.12.6/) | release-patched | Base, CCC |
+| [`tplink-archer_a9_v6-25.12`](profiles/tplink-archer_a9_v6-25.12/) | selective-source | Base, Mesh, Extended |
+| [`linksys-velop_whw03_v2-25.12.5`](profiles/linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Base |
+| [`linksys-velop_whw03_v2-25.12.6`](profiles/linksys-velop_whw03_v2-25.12.6/) | ImageBuilder | CCC |
+| [`generic-x86_64-24.10.5`](profiles/generic-x86_64-24.10.5/) | ImageBuilder | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.5`](profiles/generic-x86_64-25.12.5/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.6`](profiles/generic-x86_64-25.12.6/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-snapshot`](profiles/generic-x86_64-snapshot/) | full-source | Base, Mesh, Extended |
 
 ## Docker execution
 
@@ -66,18 +94,10 @@ For commands, see [`docs/usage.md`](docs/usage.md). For image architecture and D
 
 The build workflow runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly; it does not start Docker inside the job. The generated `artifact/` directory therefore remains in the Actions workspace for upload and release creation.
 
+Leave the optional `variant` input empty to use profile settings, or specify `base`, `all`, or a single variant name. The default profile is `tplink-archer_a9_v6-25.12.6`.
+
 The build workflow has a manually maintained `profile` choice dropdown. When adding, removing, or renaming a profile, update the options in `.github/workflows/build.yml` in the same pull request. Profile catalog validation remains independent of the dropdown.
 
 ## License
 
 MIT
-
-
-## Base and variant builds
-
-The legacy `packages` file is no longer supported. The base uses OpenWrt defaults and dynamically resolved Firmware Selector extras; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. For `release-patched`, the builder prepares one source checkout, feed set, official SDK and ImageBuilder per invocation. Each selected firmware receives an independent OpenWrt configuration; metadata resolves its explicit source-target outputs. The SDK compiles the union of those explicit outputs once, not the union of all runtime packages. The kernel source download is restricted to the device DTS pipeline. The patched device kernel is prepared once. Each image receives only its own custom APK selection; the original ImageBuilder package contents are restored between images. Other runtime packages remain official binary packages. The standalone ImageBuilder method also shares its extracted ImageBuilder between variants. Full-source and selective-source still isolate build configurations. The workflow enables the download cache across runs; moving snapshot archives bypass persistent URL caching.
-
-
-## Firmware Selector package defaults
-
-The base includes OpenWrt target/device defaults plus Firmware Selector ASU extras. At build time the builder reads the deployed `config.js` (with the official GitHub source and last validated global cache as fallbacks), parses `asu_extra_packages` as data without executing JavaScript, and queries the optional `device_packages.json` map (HTTP 404 means no device extras). A variant's exclusions override these extras and duplicate inclusions are removed. The same resolved selection is passed to all four build modes; `BUILD_INFO` records `SELECTOR_EXTRA_PACKAGES`, `SELECTOR_DEVICE_PACKAGES`, `SELECTOR_CONFIG_SOURCE`, `SELECTOR_DEVICE_SOURCE` and effective inclusions/exclusions. Missing or invalid configuration fails explicitly rather than silently dropping packages. The device map is not replaced with example data. Source targets and shared build preparation are unchanged.

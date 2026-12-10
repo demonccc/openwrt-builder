@@ -1,6 +1,6 @@
 # Profile reference
 
-A profile is a directory under `profiles/` that describes one OpenWrt firmware build. The directory name is the public profile ID used locally and by GitHub Actions.
+A profile is a directory under `profiles/` that describes a device and build strategy that can generate one or more firmware images. The directory name is the public profile ID used locally and by GitHub Actions.
 
 ## Profile naming
 
@@ -80,7 +80,7 @@ IMAGEBUILDER_URL=https://downloads.openwrt.org/releases/25.12.5/targets/...
 DEVICE=vendor_device
 ```
 
-No OpenWrt source packages compile. the selected `.pkg` file controls final firmware contents.
+No OpenWrt source packages compile. The effective package selection controls final firmware contents.
 
 Examples:
 
@@ -103,7 +103,7 @@ SUBTARGET=generic
 DEVICE=vendor_device
 ```
 
-The builder first verifies that the exact official `BASE_REF` is an ancestor of the custom source. It updates the feeds declared by OpenWrt (and any additional feeds from the profile), then registers only the selected feed packages from the selected `.pkg` file and their dependencies so `defconfig` can resolve the final firmware and custom-kernel dependency closure; it does not register every package in each feed. That resolution can mention or build dependencies inside the SDK, but it does not turn the whole selected userspace into local final APKs.
+The builder first verifies that the exact official `BASE_REF` is an ancestor of the custom source. It updates the feeds declared by OpenWrt (and any additional feeds from the profile), then registers only the selected feed packages from the effective package selection and their dependencies so `defconfig` can resolve the final firmware and custom-kernel dependency closure; it does not register every package in each feed. That resolution can mention or build dependencies inside the SDK, but it does not turn the whole selected userspace into local final APKs.
 
 The local build boundary is:
 
@@ -128,7 +128,7 @@ A larger dependency closure in the SDK log is not by itself a bug. OpenWrt may n
 
 - expected: extra SDK build targets and official packages resolved by the exact-release repositories;
 - suspicious: unrelated userspace APKs copied as custom outputs, `CONFIG_ALL*` expansion, or a full kernel compile when the profile only changes a device/kernel-module boundary;
-- corrective action: inspect `source-build-targets`, the package's `DEPENDS`/`PKG_BUILD_DEPENDS`, and the generated `BUILD_INFO`; keep runtime-only dependencies in selected `.pkg` file, and add a source root only when that dependency itself is patched or required for the custom ABI.
+- corrective action: inspect `source-build-targets`, the package's `DEPENDS`/`PKG_BUILD_DEPENDS`, and the generated `BUILD_INFO`; keep runtime-only dependencies in the relevant `.pkg` file, and add a source root only when that dependency itself is patched or required for the custom ABI.
 
 The builder intentionally does not guess a universal source boundary from the package graph. The package graph describes what must be available to compile and install; the profile declares which roots are allowed to be rebuilt locally.
 
@@ -190,23 +190,106 @@ SDK selection does not expand the final package scope. `release-patched` require
 
 ## Firmware variants
 
-The base build uses OpenWrt defaults and dynamically resolved Firmware Selector extras. Each optional `<name>.pkg` file independently adds packages or excludes them with a leading `-`. No inheritance or references between variants are supported. Names use lowercase letters, digits, hyphens or underscores; `all`, `base` and `vanilla` are reserved. Duplicate or conflicting entries in one file are rejected; repetition across files is allowed.
+### Base and package deltas
+
+The base is not a named variant and does not require a file. Its package selection starts with OpenWrt target and device defaults and the official Firmware Selector extras. A custom firmware is the same base plus its own inclusions and minus its own exclusions, subject to OpenWrt dependency resolution. Hardware/source settings and embedded files are shared by the profile.
 
 ```text
-# mesh.pkg
+OpenWrt target + device defaults
+  + Firmware Selector global + device extras
+  = Base
+
+Base + ccc.pkg changes      -> CCC
+Base + mesh.pkg changes     -> Mesh
+Base + extended.pkg changes -> Extended
+```
+
+Each optional `<name>.pkg` file contains one package per line. A leading `-` excludes a package; `#` starts a comment. Empty lines are ignored. Repetition across files is allowed. Duplicate or contradictory entries within a file are rejected. Variants never include or inherit other variants. Names use lowercase letters and digits, optionally separated by hyphens or underscores. `base`, `vanilla` and `all` are reserved; do not create files with these names. The legacy `packages` file is rejected.
+
+Example `mesh.pkg`:
+
+```text
+# Wireless
+-wpad-basic-mbedtls
+wpad-mbedtls
+
+# Mesh
 batctl-full
 kmod-batman-adv
 luci-proto-batman-adv
--wpad-basic-mbedtls
-wpad-mbedtls
 ```
 
+Example `extended.pkg`:
+
+```text
+-dnsmasq
+dnsmasq-full
+ip-full
+iptables-nft
+kmod-usb-storage
+kmod-usb-storage-uas
+mosquitto-nossl
+mosquitto-client-nossl
+wget-ssl
+```
+
+Extended does not include Mesh. CCC is a device-specific custom selection, not a shared preset. See the [catalog](../profiles/README.md) and actual profile files for exact package lists.
+
+### Settings
+
+Both optional settings apply to every build mode.
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `BUILD_BASE` | `true` | `true`, `false` |
+| `VARIANTS` | omitted (none) | Comma-separated existing variant names, or `all` |
+
+| BUILD_BASE | VARIANTS | Outputs |
+| --- | --- | --- |
+| omitted | omitted | Base |
+| true | ccc | Base, CCC |
+| false | ccc | CCC only |
+| true | mesh,extended | Base, Mesh, Extended |
+| false | mesh,extended | Mesh, Extended |
+| true | all | Base and every available variant |
+| false | all | Every available variant, no base |
+| false | omitted | Validation error |
+
+Unknown names, repeated names, `all` mixed with other names, or `all` without any variant files fail validation. The CLI/workflow override is separate from these settings: `base` selects only base, one name selects only that variant, and `all` selects base plus every available variant even when BUILD_BASE=false. With no override, settings determine the plan. See [usage](usage.md#select-firmware-variants).
+
+### Firmware Selector defaults
+
+The builder resolves extras once per build invocation, not once per image.
+
+1. Read [production config.js](https://firmware-selector.openwrt.org/config.js) and parse `asu_extra_packages` as data, without executing JavaScript.
+2. If the global configuration cannot be read or parsed, try the [official repository](https://github.com/openwrt/firmware-selector-openwrt-org/blob/main/www/config.js), then the last validated global configuration in the configured download cache, if available.
+3. Read the optional [device_packages.json](https://firmware-selector.openwrt.org/device_packages.json) map and match the device ID (including comma/underscore alternatives). HTTP 404 means no device extras; other lookup errors fail explicitly.
+4. Apply each variant's inclusions and exclusions independently. Duplicate inclusions are removed; exclusions override selector extras.
+
+The global list is not version-specific. For example, it currently includes `luci` and `luci-app-attendedsysupgrade`; these are examples, not hardcoded defaults. Package availability still depends on the selected OpenWrt version and repositories. No valid global configuration means the build fails rather than silently omitting the extras.
+
+`BUILD_INFO` records `SELECTOR_EXTRA_PACKAGES`, `SELECTOR_DEVICE_PACKAGES`, `SELECTOR_CONFIG_SOURCE`, `SELECTOR_DEVICE_SOURCE`, and effective `INCLUDE_PACKAGES` and `EXCLUDE_PACKAGES`. The firmware manifest lists the installed packages after OpenWrt resolves dependencies.
+
+### Build reuse and outputs
+
+Package selection and compilation scope are separate. In release-patched builds, `source-build-targets` determines which source roots may be recompiled; a package listed in a variant does not automatically become a custom source root.
+
+| Mode | Shared preparation within one invocation |
+| --- | --- |
+| ImageBuilder | One downloaded and extracted ImageBuilder |
+| release-patched | One checkout, feeds, SDK, explicit source-target compilation and patched DTS/device artifact; one official ImageBuilder |
+| selective-source | Independent source build configurations; downloaded inputs can be cached |
+| full-source | Independent source build configurations; downloaded inputs can be cached |
+
+For release-patched, each variant is resolved independently using OpenWrt metadata. The SDK compiles the union of the resolved explicit package outputs once. Kernel sources are downloaded for the DTS pipeline; the SDK downloads the declared roots and handles genuine build dependencies. Each image receives only its own custom APK allowlist. Official package contents are restored between images. See [SDK dependencies](release-patched-kmod-prerequisites.md).
+
+Each firmware output has its own directory under the requested output root, its own BUILD_INFO and (in GitHub Actions) its own release. The base build ID is the profile ID; other IDs append `-<variant>`. Release tags keep the timestamp/run-number component before the optional variant suffix.
 
 ## `feeds`
 
 The `feeds` file is required in every profile, but its contents may be empty or comments only. Source profiles use it for additional OpenWrt feed declarations (`src-git`, `src-git-full`, `src-link`, or `src-cpy`); OpenWrt's default feeds come from the source tree and need no declaration. ImageBuilder profiles keep the file for the common layout but do not use it.
 
-For `release-patched` and `selective-source` profiles without `git-packages`, the builder updates configured feeds and asks OpenWrt to install the packages selected by name in the selected `.pkg` file; OpenWrt handles their feed dependencies. The author need not map each selected package to a feed. Feed indexing still scans the whole feed, so an unselected package such as `telegraf` can appear under `Collecting package info` without being installed in the source tree or included in the firmware. `full-source` registers all packages from its configured feeds; profiles with `git-packages` also register all feeds before importing those packages.
+For `release-patched` and `selective-source` profiles without `git-packages`, the builder updates configured feeds and asks OpenWrt to install the packages selected by name in the effective package selection; OpenWrt handles their feed dependencies. The author need not map each selected package to a feed. Feed indexing still scans the whole feed, so an unselected package such as `telegraf` can appear under `Collecting package info` without being installed in the source tree or included in the firmware. `full-source` registers all packages from its configured feeds; profiles with `git-packages` also register all feeds before importing those packages.
 
 `FEED_NAMES` is an optional **setting** in `settings`, not a replacement for the required `feeds` file. If present, it limits feed updates (and `full-source` feed registration); omit it to update all configured feeds and let OpenWrt find selected packages by name. In non-full builds with `git-packages`, the builder ignores `FEED_NAMES` and updates all feeds.
 
@@ -218,7 +301,7 @@ Source profiles may import package directories directly from Git using:
 REPOSITORY [REF] [PATH]
 ```
 
-The package must still be selected through the selected `.pkg` file to enter the firmware.
+The package must still be selected by the effective firmware configuration to enter the firmware.
 
 ## Embedded files
 
@@ -236,13 +319,3 @@ python3 tests/test_profile_catalog.py
 The normal validation workflow runs these checks automatically. The build workflow has a manually maintained `profile` choice list in `.github/workflows/build.yml`. Add, remove, or rename the corresponding option in the same pull request as a profile change; update the workflow default if needed. Catalog validation checks profile contents and names, but does not enforce which options are exposed in the build workflow.
 
 See [`profiles/README.md`](../profiles/README.md) for the contribution contract and [`docs/usage.md`](usage.md) for Docker commands.
-
-
-## Base and variant builds
-
-The legacy `packages` file is no longer supported. The base uses OpenWrt defaults and dynamically resolved Firmware Selector extras; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. For `release-patched`, the builder prepares one source checkout, feed set, official SDK and ImageBuilder per invocation. Each selected firmware receives an independent OpenWrt configuration; metadata resolves its explicit source-target outputs. The SDK compiles the union of those explicit outputs once, not the union of all runtime packages. The kernel source download is restricted to the device DTS pipeline. The patched device kernel is prepared once. Each image receives only its own custom APK selection; the original ImageBuilder package contents are restored between images. Other runtime packages remain official binary packages. The standalone ImageBuilder method also shares its extracted ImageBuilder between variants. Full-source and selective-source still isolate build configurations. The workflow enables the download cache across runs; moving snapshot archives bypass persistent URL caching.
-
-
-## Firmware Selector package defaults
-
-The base includes OpenWrt target/device defaults plus Firmware Selector ASU extras. At build time the builder reads the deployed `config.js` (with the official GitHub source and last validated global cache as fallbacks), parses `asu_extra_packages` as data without executing JavaScript, and queries the optional `device_packages.json` map (HTTP 404 means no device extras). A variant's exclusions override these extras and duplicate inclusions are removed. The same resolved selection is passed to all four build modes; `BUILD_INFO` records `SELECTOR_EXTRA_PACKAGES`, `SELECTOR_DEVICE_PACKAGES`, `SELECTOR_CONFIG_SOURCE`, `SELECTOR_DEVICE_SOURCE` and effective inclusions/exclusions. Missing or invalid configuration fails explicitly rather than silently dropping packages. The device map is not replaced with example data. Source targets and shared build preparation are unchanged.

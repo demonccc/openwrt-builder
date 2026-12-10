@@ -55,23 +55,33 @@ The normal Docker validation workflow runs these checks automatically.
 
 When adding, removing, or renaming a profile, edit the `profile` choices in `.github/workflows/build.yml` and commit that change with the profile. The option must match the profile directory name. If you remove the default profile, choose a new `default`. CI validates the profile catalog; workflow choices are maintained manually.
 
-## Current examples
+## Profile catalog
 
-```text
-tplink-archer_a9_v6-25.12.5
-tplink-archer_a9_v6-25.12
-linksys-velop_whw03_v2-25.12.5
-generic-x86_64-24.10.5
-generic-x86_64-25.12.5
-generic-x86_64-snapshot
-```
+| Profile | Build mode | Default outputs |
+| --- | --- | --- |
+| [`tplink-archer_a9_v6-25.12.5`](tplink-archer_a9_v6-25.12.5/) | release-patched | Base |
+| [`tplink-archer_a9_v6-25.12.6`](tplink-archer_a9_v6-25.12.6/) | release-patched | Base, CCC |
+| [`tplink-archer_a9_v6-25.12`](tplink-archer_a9_v6-25.12/) | selective-source | Base, Mesh, Extended |
+| [`linksys-velop_whw03_v2-25.12.5`](linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Base |
+| [`linksys-velop_whw03_v2-25.12.6`](linksys-velop_whw03_v2-25.12.6/) | ImageBuilder | CCC |
+| [`generic-x86_64-24.10.5`](generic-x86_64-24.10.5/) | ImageBuilder | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.5`](generic-x86_64-25.12.5/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.6`](generic-x86_64-25.12.6/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-snapshot`](generic-x86_64-snapshot/) | full-source | Base, Mesh, Extended |
 
+These are the default outputs selected by each profile's settings, not a list of historical releases.
 
-## Base and variant builds
+## Variant purposes
 
-The legacy `packages` file is no longer supported. The base uses OpenWrt defaults and dynamically resolved Firmware Selector extras; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. For `release-patched`, the builder prepares one source checkout, feed set, official SDK and ImageBuilder per invocation. Each selected firmware receives an independent OpenWrt configuration; metadata resolves its explicit source-target outputs. The SDK compiles the union of those explicit outputs once, not the union of all runtime packages. The kernel source download is restricted to the device DTS pipeline. The patched device kernel is prepared once. Each image receives only its own custom APK selection; the original ImageBuilder package contents are restored between images. Other runtime packages remain official binary packages. The standalone ImageBuilder method also shares its extracted ImageBuilder between variants. Full-source and selective-source still isolate build configurations. The workflow enables the download cache across runs; moving snapshot archives bypass persistent URL caching.
+| Name | Purpose |
+| --- | --- |
+| Base | OpenWrt target/device defaults plus dynamically resolved Firmware Selector extras; hardware patches apply when the profile declares them |
+| CCC | Device-specific custom package selection; Archer and Velop have different lists |
+| Mesh | Full WPAD and BATMAN-adv |
+| Extended | Networking, USB storage, MQTT and utilities; no Mesh additions |
 
+## Create a variant
 
-## Firmware Selector package defaults
+Create a file such as `mesh.pkg` in the desired profile, list package additions and exclusions (one per line), and select its name using `VARIANTS=mesh` in settings. Set `BUILD_BASE=false` only if the default build should omit the base. No global presets, inheritance or legacy packages file are supported. Repeated package names across separate variants are fine.
 
-The base includes OpenWrt target/device defaults plus Firmware Selector ASU extras. At build time the builder reads the deployed `config.js` (with the official GitHub source and last validated global cache as fallbacks), parses `asu_extra_packages` as data without executing JavaScript, and queries the optional `device_packages.json` map (HTTP 404 means no device extras). A variant's exclusions override these extras and duplicate inclusions are removed. The same resolved selection is passed to all four build modes; `BUILD_INFO` records `SELECTOR_EXTRA_PACKAGES`, `SELECTOR_DEVICE_PACKAGES`, `SELECTOR_CONFIG_SOURCE`, `SELECTOR_DEVICE_SOURCE` and effective inclusions/exclusions. Missing or invalid configuration fails explicitly rather than silently dropping packages. The device map is not replaced with example data. Source targets and shared build preparation are unchanged.
+See [the profile reference](../docs/profiles.md#firmware-variants) for the complete settings contract and [usage](../docs/usage.md#select-firmware-variants) for build commands and release naming.

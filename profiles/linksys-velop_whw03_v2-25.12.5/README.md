@@ -7,6 +7,6 @@ The public profile ID carries the device and exact OpenWrt version. `METHOD=imag
 
 ## Firmware outputs
 
-- Base: OpenWrt device defaults, with hardware patches when applicable.
+- Base: OpenWrt target/device defaults plus dynamically resolved Firmware Selector extras, with hardware patches when applicable.
 
-Variants are independent. See [profile reference](../../docs/profiles.md) for selection and release naming.
+Variants are independent. The outputs listed above are selected by `settings` when no override is supplied. See [variant configuration](../../docs/profiles.md#firmware-variants) and [build commands](../../docs/usage.md#select-firmware-variants).

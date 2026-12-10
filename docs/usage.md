@@ -49,7 +49,7 @@ CI runs both forms.
 
 ## Build a profile
 
-The exact-release Archer A9 v6 profile is `tplink-archer_a9_v6-25.12.5`.
+The example below uses `tplink-archer_a9_v6-25.12.6`, which builds Base and CCC by default.
 
 Linux / macOS:
 
@@ -60,7 +60,7 @@ docker run --rm \
   -v "$PWD:/workspace" \
   demonccc/openwrt-builder:latest \
   python3 scripts/build.py build \
-  --profile tplink-archer_a9_v6-25.12.5 \
+  --profile tplink-archer_a9_v6-25.12.6 \
   --output artifact
 ```
 
@@ -72,11 +72,59 @@ docker run --rm `
   -v "${PWD}:/workspace" `
   demonccc/openwrt-builder:latest `
   python3 scripts/build.py build `
-  --profile tplink-archer_a9_v6-25.12.5 `
+  --profile tplink-archer_a9_v6-25.12.6 `
   --output artifact
 ```
 
 `--jobs` is optional. When omitted, the builder uses the CPU count visible inside the container. Docker Desktop handles the bind mount on Windows, so the Windows command does not use Linux UID/GID mapping.
+
+## Select firmware variants
+
+The following commands run **inside the builder container**, from the mounted repository. For host commands, use the Docker invocation above and append the corresponding arguments.
+
+```bash
+# Respect settings: build Base + CCC
+python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.6
+
+# Build only Base
+python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.6 --variant base
+
+# Build only CCC
+python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.6 --variant ccc
+
+# Build Base and every available .pkg variant, overriding settings
+python3 scripts/build.py build --profile generic-x86_64-25.12.6 --variant all
+```
+
+| CLI --variant / workflow variant | Behavior |
+| --- | --- |
+| omitted / empty | Respect BUILD_BASE and VARIANTS in settings |
+| base | Only base, even if BUILD_BASE=false |
+| ccc, mesh or extended (one name) | Only that existing variant |
+| all | Base plus every available .pkg, even if BUILD_BASE=false |
+
+A comma-separated list is supported in settings, not in the CLI/workflow override. For example, Velop 25.12.6 produces CCC only by default, but `--variant base` explicitly requests a base image.
+
+### Output directories and releases
+
+```text
+artifact/
+├── tplink-archer_a9_v6-25.12.6/
+│   ├── BUILD_INFO
+│   └── firmware files and manifests
+└── tplink-archer_a9_v6-25.12.6-ccc/
+    ├── BUILD_INFO
+    └── firmware files and manifests
+```
+
+Example release tag pattern:
+
+```text
+tplink-archer_a9_v6-25.12.6-<timestamp>-<run>
+tplink-archer_a9_v6-25.12.6-<timestamp>-<run>-ccc
+```
+
+Each output is independently published. Compare its manifest to see installed packages, and BUILD_INFO to see the selected extras, exclusions and custom compilation boundary.
 
 ## Persistent local download cache
 
@@ -103,14 +151,14 @@ docker run --rm \
   -v "$PWD:/workspace" \
   demonccc/openwrt-builder:latest \
   python3 scripts/build.py build \
-  --profile tplink-archer_a9_v6-25.12.5 \
+  --profile tplink-archer_a9_v6-25.12.6 \
   --output artifact \
   --cache-dir .cache/openwrt-builder
 ```
 
 Windows PowerShell uses the same arguments with PowerShell line continuations.
 
-GitHub Actions intentionally does not pass `--cache-dir`; CI remains clean and ephemeral by default.
+GitHub Actions passes `--cache-dir .cache/openwrt-builder` and restores/saves the download cache using a profile/settings-based key. Mutable snapshot SDK/ImageBuilder archives bypass persistent URL caching. Local builds opt in using the same flag. Archives are cached only after successful extraction; incomplete or corrupt downloads are retried up to three times.
 
 ## Diagnostics
 
@@ -141,12 +189,12 @@ docker run --rm \
   -v "$PWD:/workspace" \
   demonccc/openwrt-builder:latest \
   python3 scripts/build.py build \
-  --profile tplink-archer_a9_v6-25.12.5 \
+  --profile tplink-archer_a9_v6-25.12.6 \
   --output artifact \
   --cache-dir .cache/openwrt-builder \
   --jobs 1 \
   --verbosity debug \
-  --log-file logs/tplink-archer_a9_v6-25.12.5.log
+  --log-file logs/tplink-archer_a9_v6-25.12.6.log
 ```
 
 Windows PowerShell:
@@ -157,12 +205,12 @@ docker run --rm `
   -v "${PWD}:/workspace" `
   demonccc/openwrt-builder:latest `
   python3 scripts/build.py build `
-  --profile tplink-archer_a9_v6-25.12.5 `
+  --profile tplink-archer_a9_v6-25.12.6 `
   --output artifact `
   --cache-dir .cache/openwrt-builder `
   --jobs 1 `
   --verbosity debug `
-  --log-file logs/tplink-archer_a9_v6-25.12.5.log
+  --log-file logs/tplink-archer_a9_v6-25.12.6.log
 ```
 
 `--log-file` is overwritten on each invocation and must stay outside `--output`, because the firmware output directory is recreated.
@@ -184,7 +232,7 @@ Use the log together with `BUILD_INFO`:
 
 - If only SDK targets needed by the declared roots appear, the expansion is normally expected.
 - If unrelated userspace packages are compiled and copied as custom APKs, inspect `source-build-targets` first. Do not add every package from the dependency log there.
-- If a new AudioWRT package causes more work, check its `DEPENDS` and `PKG_BUILD_DEPENDS`. Keep unchanged runtime dependencies supplied by the official release; declare a source root only when the dependency is itself patched or required to produce the custom ABI.
+- If a new package causes more work, check its `DEPENDS` and `PKG_BUILD_DEPENDS`. Keep unchanged runtime dependencies supplied by the official release; declare a source root only when the dependency is itself patched or required to produce the custom ABI.
 - If `CONFIG_ALL=y`, `CONFIG_ALL_KMODS=y` or a full kernel target appears in a `release-patched` build, the build has crossed into the wrong mode or target path.
 
 The practical fix is to classify the extra package: official runtime dependency, SDK build dependency, or genuinely patched source root. The first two do not automatically belong in `source-build-targets`.
@@ -195,13 +243,13 @@ Run **Build OpenWrt firmware**. The job runs inside the selected builder Docker 
 
 The `profile` input is a choice dropdown maintained in `.github/workflows/build.yml`.
 
-The workflow also exposes `builder_image` and `verbosity`. The default builder image is:
+The workflow also exposes optional `variant`, `builder_image` and `verbosity`. Leave variant empty to respect profile settings. The default profile is Archer A9 v6 25.12.6. The default builder image is:
 
 ```text
 demonccc/openwrt-builder:latest
 ```
 
-Successful builds upload `artifact/` and create a GitHub Release containing the firmware and `BUILD_INFO`.
+Successful builds upload `artifact/` and create one GitHub Release per output directory, each containing its firmware and BUILD_INFO.
 
 When adding, removing, or renaming a profile, edit the `profile` options in `.github/workflows/build.yml` in the same pull request. Use the profile directory name as the option value. If the default profile is removed, update `default` too. The catalog validator checks profiles themselves; it does not synchronize the dropdown.
 
@@ -232,13 +280,3 @@ docker run --rm \
 ```
 
 When a profile uses an explicit `SDK_URL`, the caller remains responsible for compatibility between that SDK and a temporary overridden source ref.
-
-
-## Base and variant builds
-
-The legacy `packages` file is no longer supported. The base uses OpenWrt defaults and dynamically resolved Firmware Selector extras; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. For `release-patched`, the builder prepares one source checkout, feed set, official SDK and ImageBuilder per invocation. Each selected firmware receives an independent OpenWrt configuration; metadata resolves its explicit source-target outputs. The SDK compiles the union of those explicit outputs once, not the union of all runtime packages. The kernel source download is restricted to the device DTS pipeline. The patched device kernel is prepared once. Each image receives only its own custom APK selection; the original ImageBuilder package contents are restored between images. Other runtime packages remain official binary packages. The standalone ImageBuilder method also shares its extracted ImageBuilder between variants. Full-source and selective-source still isolate build configurations. The workflow enables the download cache across runs; moving snapshot archives bypass persistent URL caching.
-
-
-## Firmware Selector package defaults
-
-The base includes OpenWrt target/device defaults plus Firmware Selector ASU extras. At build time the builder reads the deployed `config.js` (with the official GitHub source and last validated global cache as fallbacks), parses `asu_extra_packages` as data without executing JavaScript, and queries the optional `device_packages.json` map (HTTP 404 means no device extras). A variant's exclusions override these extras and duplicate inclusions are removed. The same resolved selection is passed to all four build modes; `BUILD_INFO` records `SELECTOR_EXTRA_PACKAGES`, `SELECTOR_DEVICE_PACKAGES`, `SELECTOR_CONFIG_SOURCE`, `SELECTOR_DEVICE_SOURCE` and effective inclusions/exclusions. Missing or invalid configuration fails explicitly rather than silently dropping packages. The device map is not replaced with example data. Source targets and shared build preparation are unchanged.

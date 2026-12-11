@@ -6,7 +6,7 @@ on:
       profile:
         description: Versioned profile under profiles/
         required: true
-        default: tplink-archer_a9_v6-25.12.5
+        default: tplink-archer_a9_v6-25.12.6
         type: choice
         options:
           - tplink-archer_a9_v6-25.12
@@ -64,6 +64,14 @@ jobs:
           method="$(sed -n 's/^[[:space:]]*METHOD[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' "$settings" | head -n1)"
           echo "method=$method" >> "$GITHUB_OUTPUT"
 
+      - name: Restore OpenWrt download cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/openwrt-builder
+          key: openwrt-downloads-v2-${{ inputs.profile }}-${{ hashFiles(format('profiles/{0}/settings', inputs.profile)) }}-${{ github.run_id }}
+          restore-keys: |
+            openwrt-downloads-v2-${{ inputs.profile }}-${{ hashFiles(format('profiles/{0}/settings', inputs.profile)) }}-
+
       - name: Build firmware
         env:
           PROFILE: ${{ inputs.profile }}
@@ -75,6 +83,7 @@ jobs:
           python3 scripts/build.py build \
             --profile "$PROFILE" \
             --output artifact \
+            --cache-dir .cache/openwrt-builder \
             --jobs "$(nproc)" \
             --verbosity "$VERBOSITY" "$@"
 

@@ -55,18 +55,33 @@ The normal Docker validation workflow runs these checks automatically.
 
 When adding, removing, or renaming a profile, edit the `profile` choices in `.github/workflows/build.yml` and commit that change with the profile. The option must match the profile directory name. If you remove the default profile, choose a new `default`. CI validates the profile catalog; workflow choices are maintained manually.
 
-## Current examples
+## Profile catalog
 
-```text
-tplink-archer_a9_v6-25.12.5
-tplink-archer_a9_v6-25.12
-linksys-velop_whw03_v2-25.12.5
-generic-x86_64-24.10.5
-generic-x86_64-25.12.5
-generic-x86_64-snapshot
-```
+| Profile | Build mode | Default outputs |
+| --- | --- | --- |
+| [`tplink-archer_a9_v6-25.12.5`](tplink-archer_a9_v6-25.12.5/) | release-patched | Base |
+| [`tplink-archer_a9_v6-25.12.6`](tplink-archer_a9_v6-25.12.6/) | release-patched | Base, CCC |
+| [`tplink-archer_a9_v6-25.12`](tplink-archer_a9_v6-25.12/) | selective-source | Base, Mesh, Extended |
+| [`linksys-velop_whw03_v2-25.12.5`](linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Base |
+| [`linksys-velop_whw03_v2-25.12.6`](linksys-velop_whw03_v2-25.12.6/) | ImageBuilder | CCC |
+| [`generic-x86_64-24.10.5`](generic-x86_64-24.10.5/) | ImageBuilder | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.5`](generic-x86_64-25.12.5/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.6`](generic-x86_64-25.12.6/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-snapshot`](generic-x86_64-snapshot/) | full-source | Base, Mesh, Extended |
 
+These are the default outputs selected by each profile's settings, not a list of historical releases.
 
-## Base and variant builds
+## Variant purposes
 
-The legacy `packages` file is no longer supported. The base has no package overrides; optional named `.pkg` files independently describe additions and exclusions. Set `BUILD_BASE=false` to suppress the base output and `VARIANTS=ccc`, `VARIANTS=mesh,extended`, or `VARIANTS=all` to select additional images. Both settings are optional; the default is base only. At least one image must be enabled. The CLI and workflow accept an optional variant override (`base`, `all`, or a single name). Explicit `all` overrides the profile selection and includes the base. Outputs are isolated under `artifact/<build-id>/` (or the chosen output root), with a separate BUILD_INFO and GitHub Release per image. Base IDs use the profile name; additional builds append the variant name. Release tags retain the timestamp/run number and append the variant suffix. Source builds use isolated work directories to avoid incompatible module reuse; no additional package dependency resolver is introduced.
+| Name | Purpose |
+| --- | --- |
+| Base | OpenWrt target/device defaults plus dynamically resolved Firmware Selector extras; hardware patches apply when the profile declares them |
+| CCC | Device-specific custom package selection; Archer and Velop have different lists |
+| Mesh | Full WPAD and BATMAN-adv |
+| Extended | Networking, USB storage, MQTT and utilities; no Mesh additions |
+
+## Create a variant
+
+Create a file such as `mesh.pkg` in the desired profile, list package additions and exclusions (one per line), and select its name using `VARIANTS=mesh` in settings. Set `BUILD_BASE=false` only if the default build should omit the base. No global presets, inheritance or legacy packages file are supported. Repeated package names across separate variants are fine.
+
+See [the profile reference](../docs/profiles.md#firmware-variants) for the complete settings contract and [usage](../docs/usage.md#select-firmware-variants) for build commands and release naming.

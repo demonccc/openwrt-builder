@@ -11,8 +11,8 @@ For the exact OpenWrt 25.12.5 base, use [`tplink-archer_a9_v6-25.12.5`](../tplin
 
 ## Firmware outputs
 
-- Base: OpenWrt device defaults, with hardware patches when applicable.
-- `mesh.pkg`: BATMAN-adv and full WPAD.
-- `extended.pkg`: networking, USB storage, MQTT and utilities, without mesh.
+- Base: OpenWrt target/device defaults plus dynamically resolved Firmware Selector extras, with hardware patches when applicable.
+- [`mesh.pkg`](mesh.pkg): BATMAN-adv and full WPAD.
+- [`extended.pkg`](extended.pkg): networking, USB storage, MQTT and utilities, without mesh.
 
-Variants are independent. See [profile reference](../../docs/profiles.md) for selection and release naming.
+Variants are independent. The outputs listed above are selected by `settings` when no override is supplied. See [variant configuration](../../docs/profiles.md#firmware-variants) and [build commands](../../docs/usage.md#select-firmware-variants).

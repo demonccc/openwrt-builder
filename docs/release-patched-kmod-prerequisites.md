@@ -26,3 +26,7 @@ A dependency appearing in an SDK or kmod preparation log is not automatically a 
 Adding a package can therefore expand the build when its `DEPENDS` or `PKG_BUILD_DEPENDS` pulls more of the package graph into the SDK. That is expected if the final `CUSTOM_APK_PACKAGES` list remains within the declared boundary. If unrelated userspace is copied as custom output, inspect the package metadata and `source-build-targets`; do not add the entire dependency closure there.
 
 See [the usage troubleshooting guide](usage.md#dependency-expansion-and-troubleshooting) for the commands and the expected/suspicious cases.
+
+## Shared build preparation
+
+For multiple variants of the same profile, the builder resolves each configuration independently, then compiles the union of the explicit source-target outputs in one SDK invocation. The source checkout, feeds, SDK, ImageBuilder and patched DTS/device artifact are shared. Each image receives only its own custom APK allowlist. Kernel sources are downloaded for the DTS pipeline; the SDK manages downloads for explicit roots and their genuine build dependencies. No blanket userspace source download is needed. See [build reuse](profiles.md#build-reuse-and-outputs) for other modes and [usage](usage.md#persistent-local-download-cache) for download caching.

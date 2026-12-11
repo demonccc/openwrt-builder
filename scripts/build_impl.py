@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
+import json
 import os
 import re
 import shlex
@@ -12,7 +14,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
+import urllib.error
 from html import unescape
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -369,28 +373,46 @@ def download_archive(url, destination, filename, label):
     if destination.exists():
         shutil.rmtree(destination)
     destination.mkdir(parents=True)
-    cached = cache_archive_path(url)
-    if cached and cached.is_file() and cached.stat().st_size:
-        archive = cached
-        print(f"Cache hit for {label}: {archive}", flush=True)
-    else:
-        archive = cached or (destination / filename)
-        archive.parent.mkdir(parents=True, exist_ok=True)
-        temporary = archive.with_name(archive.name + ".part")
-        temporary.unlink(missing_ok=True)
-        print(f"Downloading {label}: {url}", flush=True)
-        try:
-            with urllib.request.urlopen(url) as response, temporary.open("wb") as handle:
-                shutil.copyfileobj(response, handle)
-            temporary.replace(archive)
-        finally:
-            temporary.unlink(missing_ok=True)
-        if cached:
-            print(f"Cached {label}: {archive}", flush=True)
+    cached = cache_archive_path(url) if "/snapshots/" not in urlparse(url).path else None
+    archive = cached or (destination / filename)
+    archive.parent.mkdir(parents=True, exist_ok=True)
     extracted = destination / "extract"
-    extracted.mkdir()
-    run(["tar", "--zstd", "-xf", str(archive), "-C", str(extracted)])
-    return extracted
+    for attempt in range(1, 4):
+        temporary = None
+        try:
+            if cached and cached.is_file() and cached.stat().st_size:
+                candidate = cached
+                print(f"Cache hit for {label}: {archive}", flush=True)
+            else:
+                fd, name = tempfile.mkstemp(prefix=archive.name + ".", suffix=".part", dir=archive.parent)
+                os.close(fd)
+                temporary = Path(name)
+                print(f"Downloading {label} (attempt {attempt}/3): {url}", flush=True)
+                with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as handle:
+                    shutil.copyfileobj(response, handle)
+                    expected = response.headers.get("Content-Length")
+                if not temporary.stat().st_size or (expected is not None and temporary.stat().st_size != int(expected)):
+                    raise BuilderError(f"Incomplete download for {label}")
+                candidate = temporary
+            extracted.mkdir()
+            # Successful extraction validates the archive before publishing it.
+            run(["tar", "--zstd", "-xf", str(candidate), "-C", str(extracted)])
+            if temporary is not None:
+                temporary.replace(archive)
+                if cached:
+                    print(f"Cached validated {label}: {archive}", flush=True)
+            return extracted
+        except (OSError, ValueError, BuilderError, subprocess.CalledProcessError, http.client.HTTPException) as exc:
+            if temporary is None and cached:
+                cached.unlink(missing_ok=True)
+            shutil.rmtree(extracted, ignore_errors=True)
+            print(f"{label} attempt {attempt}/3 failed: {exc}", flush=True)
+            if attempt == 3:
+                raise BuilderError(f"Unable to download and extract {label} after 3 attempts") from exc
+            time.sleep(2 ** attempt)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 def exact_release(ref):
@@ -1377,91 +1399,101 @@ def copy_local_apks(source_dir, imagebuilder_dir, allowed_packages):
     return copied
 
 
-def build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs, include, exclude):
-    """Build patched packages with the official SDK and assemble with official IB."""
+def build_release_patched_variants(profile_name, profile_dir, settings, source_ref, builds, jobs):
+    """Resolve each firmware separately, then compile the explicit APK union once."""
     targets = parse_simple_list(profile_dir / "source-build-targets")
-
     source_dir, ref, feeds, base_commit = prepare_source(
         profile_name, profile_dir, settings, source_ref, [], full=False
     )
-    install_feed_packages(source_dir, include, [], full=False, feed_names=feeds)
-
+    includes = list(dict.fromkeys(p for _, inc, _, _ in builds for p in inc))
+    install_feed_packages(source_dir, includes, [], full=False, feed_names=feeds)
     sdk, sdk_url, sdk_mode = prepare_sdk(profile_name, settings)
     if not sdk:
-        raise BuilderError(
-            "release-patched requires an official SDK; use SDK=auto or SDK_URL"
-        )
-
+        raise BuilderError("release-patched requires an official SDK; use SDK=auto or SDK_URL")
     files = copy_files(profile_dir, source_dir / "files")
-    write_config(source_dir, settings, include, exclude, imagebuilder=True)
-    run(["make", "defconfig"], cwd=source_dir)
-
-    explicit_packages = resolve_selected_packages_for_targets(source_dir, targets)
-    if not explicit_packages:
-        raise BuilderError("release-patched source-build-targets selected no packages")
-
-    # Same boundary as AudioWRT: the exact-release SDK is the package compiler.
-    # Runtime dependencies stay official; only explicitly patched source roots
-    # are registered and compiled from the custom checkout.
+    selections = []
+    for build_id, include, exclude, output in builds:
+        write_config(source_dir, settings, include, exclude, imagebuilder=True)
+        run(["make", "defconfig"], cwd=source_dir)
+        explicit = resolve_selected_packages_for_targets(source_dir, targets)
+        if not explicit:
+            raise BuilderError("release-patched source-build-targets selected no packages")
+        selections.append(explicit)
+    explicit_union = list(dict.fromkeys(p for selected in selections for p in selected))
     install_sdk_state(source_dir, sdk)
-    download_sources(source_dir, jobs, sdk)
+    # DTS preparation needs the kernel source; SDK targets manage their own
+    # source downloads and genuine build dependencies. No blanket package/download.
+    run(["make", "target/linux/download", "NO_DEPS=1", f"-j{jobs}"], cwd=source_dir)
     sdk_registered_targets, sdk_build_targets = prepare_sdk_source_targets(
-        source_dir, sdk, targets, explicit_packages
+        source_dir, sdk, targets, explicit_union
     )
     compile_sdk_source_targets(sdk, sdk_build_targets, jobs)
-
-    # Same final assembly model as AudioWRT: start from the official exact-
-    # release ImageBuilder and inject only our locally built artifacts.
     official_ib = prepare_official_base_imagebuilder(settings, profile_name)
-    copied_custom_packages = copy_local_apks(
-        sdk, official_ib, explicit_packages
-    )
-
-    device_kernel = prepare_device_kernel_artifact(
-        source_dir, settings, jobs, official_ib=official_ib
-    )
+    device_kernel = prepare_device_kernel_artifact(source_dir, settings, jobs, official_ib=official_ib)
     injected_device_kernel = inject_device_kernel_into_official_imagebuilder(
         device_kernel, source_dir, official_ib
     )
+    local_dir = official_ib / "packages"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    for (build_id, include, exclude, output), explicit_packages in zip(builds, selections):
+        # Preserve the original ImageBuilder APKs and prevent a variant's custom
+        # APKs leaking into the next image. Do not remove cached official downloads.
+        before = {p.name for p in local_dir.glob("*.apk")}
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp)
+            for path in local_dir.glob("*.apk"):
+                if any(apk_matches_package(path.name, p) for p in explicit_packages):
+                    shutil.copy2(path, saved / path.name)
+            try:
+                copied_custom_packages = copy_local_apks(sdk, official_ib, explicit_packages)
+                prepare_output(output)
+                package_args = include + [f"-{p}" for p in exclude]
+                command = ["make", "image", f"PROFILE={settings['DEVICE']}",
+                           f"PACKAGES={' '.join(package_args)}", f"BIN_DIR={output}"]
+                if files:
+                    command.append(f"FILES={(source_dir / 'files').resolve()}")
+                run(command, cwd=official_ib)
+            finally:
+                for path in local_dir.glob("*.apk"):
+                    if any(apk_matches_package(path.name, p) for p in explicit_packages):
+                        if path.name not in before or (saved / path.name).exists():
+                            path.unlink()
+                for path in saved.iterdir():
+                    shutil.copy2(path, local_dir / path.name)
+        write_info(output, [
+            f"PROFILE={build_id}",
+            "METHOD=source",
+            "BUILD_MODE=release-patched",
+            f"REF={ref}",
+            f"BASE_REF={settings['BASE_REF']}",
+            f"SDK_MODE={sdk_mode}",
+            f"SDK_URL={sdk_url or 'none'}",
+            "PACKAGE_BUILD_ENV=official-sdk",
+            "IMAGE_ASSEMBLY_ENV=official-imagebuilder",
+            f"SOURCE_BUILD_TARGETS={' '.join(targets)}",
+            f"SOURCE_BUILD_PACKAGES={' '.join(explicit_packages)}",
+            f"SDK_REGISTERED_SOURCE_ROOTS={' '.join(sdk_registered_targets) if sdk_registered_targets else 'none'}",
+            f"SDK_BUILD_TARGETS={' '.join(sdk_build_targets) if sdk_build_targets else 'none'}",
+            "KMOD_POLICY=official-base-unless-explicit-source-target",
+            f"CUSTOM_APK_PACKAGES={' '.join(copied_custom_packages)}",
+            "DEVICE_KERNEL_BASE=official-exact-release-vmlinux",
+            f"DEVICE_KERNEL_ARTIFACT={device_kernel.name}",
+            f"DEVICE_KERNEL_IN_IMAGEBUILDER={injected_device_kernel}",
+            f"INCLUDE_PACKAGES={' '.join(include)}",
+            f"EXCLUDE_PACKAGES={' '.join(exclude)}",
+            f"FEED_NAMES={' '.join(feeds) if feeds else 'all'}",
+            "UNCHANGED_PACKAGES=official-base-release",
+        ])
 
-    prepare_output(output)
-    package_args = include + [f"-{package}" for package in exclude]
-    command = [
-        "make", "image", f"PROFILE={settings['DEVICE']}",
-        f"PACKAGES={' '.join(package_args)}", f"BIN_DIR={output}",
-    ]
-    if files:
-        command.append(f"FILES={(source_dir / 'files').resolve()}")
-    run(command, cwd=official_ib)
 
-    write_info(output, [
-        f"PROFILE={profile_name}",
-        "METHOD=source",
-        "BUILD_MODE=release-patched",
-        f"REF={ref}",
-        f"BASE_REF={settings['BASE_REF']}",
-        f"SDK_MODE={sdk_mode}",
-        f"SDK_URL={sdk_url or 'none'}",
-        "PACKAGE_BUILD_ENV=official-sdk",
-        "IMAGE_ASSEMBLY_ENV=official-imagebuilder",
-        f"SOURCE_BUILD_TARGETS={' '.join(targets)}",
-        f"SOURCE_BUILD_PACKAGES={' '.join(explicit_packages)}",
-        f"SDK_REGISTERED_SOURCE_ROOTS={' '.join(sdk_registered_targets) if sdk_registered_targets else 'none'}",
-        f"SDK_BUILD_TARGETS={' '.join(sdk_build_targets) if sdk_build_targets else 'none'}",
-        "KMOD_POLICY=official-base-unless-explicit-source-target",
-        f"CUSTOM_APK_PACKAGES={' '.join(copied_custom_packages)}",
-        "DEVICE_KERNEL_BASE=official-exact-release-vmlinux",
-        f"DEVICE_KERNEL_ARTIFACT={device_kernel.name}",
-        f"DEVICE_KERNEL_IN_IMAGEBUILDER={injected_device_kernel}",
-        f"INCLUDE_PACKAGES={' '.join(include)}",
-        f"EXCLUDE_PACKAGES={' '.join(exclude)}",
-        f"FEED_NAMES={' '.join(feeds) if feeds else 'all'}",
-        "UNCHANGED_PACKAGES=official-base-release",
-    ])
+def build_release_patched(profile_name, profile_dir, settings, source_ref, output, jobs, include, exclude):
+    build_release_patched_variants(profile_name, profile_dir, settings, source_ref,
+                                   [(profile_name, include, exclude, output)], jobs)
 
 
-def build_imagebuilder(profile_name, profile_dir, settings, output, include, exclude):
-    imagebuilder_dir = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
+def build_imagebuilder(profile_name, profile_dir, settings, output, include, exclude, imagebuilder_dir=None):
+    if imagebuilder_dir is None:
+        imagebuilder_dir = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
     prepare_output(output)
     package_args = include + [f"-{package}" for package in exclude]
     command = ["make", "image", f"PROFILE={settings['DEVICE']}", f"PACKAGES={' '.join(package_args)}", f"BIN_DIR={output}"]
@@ -1471,19 +1503,115 @@ def build_imagebuilder(profile_name, profile_dir, settings, output, include, exc
     write_info(output, [f"PROFILE={profile_name}", "METHOD=imagebuilder", "BUILD_MODE=imagebuilder", f"IMAGEBUILDER_URL={settings['IMAGEBUILDER_URL']}", f"DEVICE={settings['DEVICE']}"])
 
 
+SELECTOR_URL = "https://firmware-selector.openwrt.org/"
+SELECTOR_FALLBACK = "https://raw.githubusercontent.com/openwrt/firmware-selector-openwrt-org/main/www/"
+
+
+def selector_read(url):
+    with urllib.request.urlopen(url, timeout=15) as response:
+        data = response.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise BuilderError(f"Firmware Selector response too large: {url}")
+    return data.decode("utf-8")
+
+
+def validate_selector_packages(value):
+    if not isinstance(value, list) or any(
+        not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", p)
+        for p in value
+    ):
+        raise BuilderError("Invalid Firmware Selector package list")
+    return list(dict.fromkeys(value))
+
+
+def parse_selector_config(raw):
+    # Remove comments without modifying quoted strings (including URLs).
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/|//[^\n]*', re.S)
+    clean = tokens.sub(lambda m: " " if m.group().startswith("/") else m.group(), raw)
+    match = re.search(r"\basu_extra_packages\s*:\s*(\[[^\]]*\])", clean)
+    if not match:
+        raise BuilderError("Firmware Selector config lacks asu_extra_packages")
+    return validate_selector_packages(json.loads(match.group(1)))
+
+
+def selector_extras(device):
+    cache = CACHE_DIR / "selector-extras.json" if CACHE_DIR else None
+    errors = []
+    for base in (SELECTOR_URL, SELECTOR_FALLBACK):
+        try:
+            extras = parse_selector_config(selector_read(base + "config.js"))
+            source = base + "config.js"
+            break
+        except (OSError, ValueError, BuilderError, http.client.HTTPException) as exc:
+            errors.append(str(exc))
+    else:
+        if not cache or not cache.is_file():
+            raise BuilderError("Cannot resolve Firmware Selector extras: " + "; ".join(errors))
+        try:
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+            extras = validate_selector_packages(saved["packages"])
+            source = "cache:" + saved["source"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise BuilderError("Invalid cached Firmware Selector extras") from exc
+    if cache and not source.startswith("cache:"):
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache.parent, delete=False) as f:
+            json.dump({"packages": extras, "source": source}, f)
+            temp = Path(f.name)
+        temp.replace(cache)
+    device_url = SELECTOR_URL + "device_packages.json"
+    try:
+        mapping = json.loads(selector_read(device_url))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise BuilderError(f"Cannot read optional device package map: {exc}") from exc
+        mapping = {}
+        device_url += " (404)"
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise BuilderError(f"Cannot read optional device package map: {exc}") from exc
+    if not isinstance(mapping, dict):
+        raise BuilderError("Invalid Firmware Selector device package map")
+    candidates = [device, device.replace("_", ",", 1), device.replace(",", "_", 1)]
+    device_packages = []
+    for candidate in candidates:
+        if candidate in mapping:
+            device_packages = validate_selector_packages(mapping[candidate])
+            break
+    print(f"Firmware Selector extras: {' '.join(extras + device_packages)} ({source})", flush=True)
+    return extras, device_packages, source, device_url
+
+
+def apply_selector_extras(plan, extras):
+    return [(name, list(dict.fromkeys(p for p in extras + include if p not in exclude)), exclude)
+            for name, include, exclude in plan]
+
+
 def build(profile_name, source_ref, output, jobs, variant=None):
     output = workspace_path(output).resolve()
     profile_dir = resolve_profile(profile_name)
     validate_profile_dir(profile_dir)
     settings = parse_settings(profile_dir / "settings")
     plan = build_plan(profile_dir, settings, variant)
+    global_extras, device_extras, selector_source, device_source = selector_extras(settings['DEVICE'])
+    plan = apply_selector_extras(plan, global_extras + device_extras)
     prepare_output(output)
-    for name, include, exclude in plan:
-        build_id = profile_name if name == "base" else f"{profile_name}-{name}"
+    builds = [(profile_name if name == "base" else f"{profile_name}-{name}", include, exclude) for name, include, exclude in plan]
+    shared_ib = None
+    if settings["METHOD"] == "imagebuilder" and len(builds) > 1:
+        shared_ib = download_imagebuilder(settings["IMAGEBUILDER_URL"], WORK_DIR / profile_name / "imagebuilder")
+    patched_batch = settings.get("BUILD_MODE") == "release-patched" and len(builds) > 1
+    if patched_batch:
+        build_release_patched_variants(profile_name, profile_dir, settings, source_ref, [(bid, inc, exc, output / bid) for bid, inc, exc in builds], jobs)
+    for (name, include, exclude), (build_id, _, _) in zip(plan, builds):
         destination = output / build_id
         print(f"Building {build_id}", flush=True)
-        if settings["METHOD"] == "imagebuilder":
-            build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude)
+        if patched_batch:
+            pass
+        elif settings["METHOD"] == "imagebuilder":
+            if shared_ib is None:
+                build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude)
+            else:
+                build_imagebuilder(build_id, profile_dir, settings, destination, include, exclude, shared_ib)
         elif settings["BUILD_MODE"] == "release-patched":
             build_release_patched(build_id, profile_dir, settings, source_ref, destination, jobs, include, exclude)
         else:
@@ -1491,7 +1619,7 @@ def build(profile_name, source_ref, output, jobs, variant=None):
         info = destination / "BUILD_INFO"
         previous = info.read_text(encoding="utf-8").splitlines()
         previous = [line for line in previous if not line.startswith(("PROFILE=", "INCLUDE_PACKAGES=", "EXCLUDE_PACKAGES="))]
-        write_info(destination, [f"PROFILE={profile_name}", f"BUILD_ID={build_id}", f"VARIANT={name}", f"INCLUDE_PACKAGES={' '.join(include)}", f"EXCLUDE_PACKAGES={' '.join(exclude)}", *previous])
+        write_info(destination, [f"PROFILE={profile_name}", f"BUILD_ID={build_id}", f"VARIANT={name}", f"SELECTOR_EXTRA_PACKAGES={' '.join(global_extras)}", f"SELECTOR_DEVICE_PACKAGES={' '.join(device_extras)}", f"SELECTOR_CONFIG_SOURCE={selector_source}", f"SELECTOR_DEVICE_SOURCE={device_source}", f"INCLUDE_PACKAGES={' '.join(include)}", f"EXCLUDE_PACKAGES={' '.join(exclude)}", *previous])
 
 
 def main():

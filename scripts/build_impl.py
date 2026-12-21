@@ -1586,6 +1586,98 @@ def apply_selector_extras(plan, extras):
             for name, include, exclude in plan]
 
 
+def name_variant_artifacts(output, variant):
+    """Rename published files, not the firmware or its embedded metadata."""
+    if variant == "base":
+        return
+    if not VARIANT_RE.fullmatch(variant) or variant in RESERVED_VARIANTS:
+        raise BuilderError(f"Invalid artifact variant: {variant}")
+
+    files = sorted(path for path in output.iterdir() if path.is_file())
+    profiles_path = output / "profiles.json"
+    profiles = json.loads(profiles_path.read_text(encoding="utf-8")) if profiles_path.is_file() else {}
+    prefixes = sorted({
+        profile["image_prefix"] for profile in profiles.get("profiles", {}).values()
+        if profile.get("image_prefix")
+    }, key=len, reverse=True)
+    renames = {}
+    prefix_names = {}
+    for path in files:
+        name = path.name
+        prefix = next((prefix for prefix in prefixes
+                       if name.startswith((prefix + "-", prefix + "."))), None)
+        if prefix:
+            new_prefix = f"{prefix}-{variant}"
+            new_name = new_prefix + name[len(prefix):]
+            prefix_names[prefix] = new_prefix
+        elif name.startswith("openwrt-"):
+            # Some outputs lack a device prefix in profiles.json (e.g. generic
+            # rootfs archives). Keep the standard image type and extension.
+            match = re.search(r"-(?:squashfs|ext4|initramfs|rootfs|kernel|combined|factory|sysupgrade)(?=[-.])", name)
+            if not match:
+                match = re.search(r"\.(?:bom\.cdx\.json|tar\.(?:gz|xz|zst|bz2)|img\.gz|bin|img|itb|iso|manifest|json|elf|uImage|ubi|ubifs|vdi|vmdk|qcow2)(?:\.gz)?$", name)
+            if not match:
+                continue
+            prefix = name[:match.start()]
+            new_prefix = f"{prefix}-{variant}"
+            prefix_names[prefix] = new_prefix
+            new_name = new_prefix + name[match.start():]
+        else:
+            continue
+        if new_name in renames.values() or (output / new_name).exists():
+            raise BuilderError(f"Variant artifact filename collision: {new_name}")
+        renames[name] = new_name
+
+    if not renames:
+        return
+    # Changing a signed checksum list would invalidate its signature. The
+    # builder produces unsigned local images; refuse to publish stale signatures.
+    if any((output / f"sha256sums{ext}").exists() for ext in (".asc", ".sig")):
+        raise BuilderError("Cannot rename variant artifacts with signed sha256sums")
+
+    references = {**prefix_names, **renames}
+
+    def rename_references(value):
+        if isinstance(value, str):
+            return references.get(value, value)
+        if isinstance(value, list):
+            return [rename_references(item) for item in value]
+        if isinstance(value, dict):
+            return {key: rename_references(item) for key, item in value.items()}
+        return value
+
+    changed_hashes = {}
+    for path in files:
+        if path.suffix != ".json":
+            continue
+        original = json.loads(path.read_text(encoding="utf-8"))
+        updated = rename_references(original)
+        if updated != original:
+            content = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            path.write_bytes(content)
+            changed_hashes[path.name] = hashlib.sha256(content).hexdigest()
+
+    # Preserve existing checksums for unchanged bytes (including large disk
+    # images), and update hashes only for metadata whose contents changed.
+    sums = output / "sha256sums"
+    if sums.is_file():
+        lines = []
+        for line in sums.read_text(encoding="utf-8").splitlines(keepends=True):
+            match = re.fullmatch(r"([0-9a-fA-F]{64})([ \t]+\*?)([^\r\n]+)(\r?\n)?", line)
+            if match:
+                digest, separator, filename, ending = match.groups()
+                relative = "./" if filename.startswith("./") else ""
+                basename = filename[len(relative):]
+                line = (changed_hashes.get(basename, digest) + separator + relative
+                        + renames.get(basename, basename) + (ending or ""))
+            lines.append(line)
+        sums.write_text("".join(lines), encoding="utf-8")
+
+    for old, new in renames.items():
+        (output / old).rename(output / new)
+    print(f"Named {len(renames)} artifacts for variant {variant}", flush=True)
+
+
 def build(profile_name, source_ref, output, jobs, variant=None):
     output = workspace_path(output).resolve()
     profile_dir = resolve_profile(profile_name)
@@ -1616,6 +1708,7 @@ def build(profile_name, source_ref, output, jobs, variant=None):
             build_release_patched(build_id, profile_dir, settings, source_ref, destination, jobs, include, exclude)
         else:
             build_source(build_id, profile_dir, settings, source_ref, destination, jobs, include, exclude)
+        name_variant_artifacts(destination, name)
         info = destination / "BUILD_INFO"
         previous = info.read_text(encoding="utf-8").splitlines()
         previous = [line for line in previous if not line.startswith(("PROFILE=", "INCLUDE_PACKAGES=", "EXCLUDE_PACKAGES="))]

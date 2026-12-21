@@ -58,7 +58,7 @@ kmod-batman-adv
 luci-proto-batman-adv
 ```
 
-Omit both settings to build only the base. Set `BUILD_BASE=false` to skip the base, or `VARIANTS=all` to select every named variant. Each output has its own firmware files, BUILD_INFO and GitHub Release. Base IDs have no variant suffix; custom IDs end in the file name (without `.pkg`).
+Omit both settings to build only the base. Set `BUILD_BASE=false` to skip the base, or `VARIANTS=all` to select every named variant. Each output has its own firmware files, BUILD_INFO and GitHub Release. Base IDs have no variant suffix; custom IDs end in the file name (without `.pkg`). Base firmware filenames retain the OpenWrt convention, while named variants also include `-<variant>` after the device image prefix (for example, `...-tplink_archer-a9-v6-ccc-squashfs-sysupgrade.bin`).
 
 The builder shares preparation and explicit patched compilation across release-patched variants, and shares the ImageBuilder for ImageBuilder variants. Other source modes isolate their compilation configurations. See [variant configuration](docs/profiles.md#firmware-variants), [usage examples](docs/usage.md#select-firmware-variants) and the [profile catalog](profiles/README.md).
 

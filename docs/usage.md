@@ -124,7 +124,18 @@ tplink-archer_a9_v6-25.12.6-<timestamp>-<run>
 tplink-archer_a9_v6-25.12.6-<timestamp>-<run>-ccc
 ```
 
-Each output is independently published. Compare its manifest to see installed packages, and BUILD_INFO to see the selected extras, exclusions and custom compilation boundary.
+Each output is independently published. Base firmware filenames are unchanged. Named variants insert `-<variant>` after the OpenWrt device image prefix, before the image format/type or manifest extension:
+
+```text
+openwrt-25.12.6-ath79-generic-tplink_archer-a9-v6-squashfs-sysupgrade.bin
+openwrt-25.12.6-ath79-generic-tplink_archer-a9-v6-ccc-squashfs-sysupgrade.bin
+openwrt-25.12.6-ath79-generic-tplink_archer-a9-v6-ccc.manifest
+openwrt-25.12.6-x86-64-generic-mesh-ext4-combined-efi.img.gz
+```
+
+This naming applies to all build modes, local output and GitHub Release assets, including factory images, disk images, manifests and firmware SBOMs. Shared metadata filenames (`BUILD_INFO`, `profiles.json`, `sha256sums`) remain unchanged within their separate output directories; metadata references and checksum entries are updated to the published filenames. The firmware bytes and image hashes remain unchanged. The rename is a post-build step and does not require recompilation or additional downloads. Existing releases are not renamed retroactively.
+
+Compare its manifest to see installed packages, and BUILD_INFO to see the selected extras, exclusions and custom compilation boundary.
 
 ## Persistent local download cache
 

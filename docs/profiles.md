@@ -283,7 +283,7 @@ Package selection and compilation scope are separate. In release-patched builds,
 
 For release-patched, each variant is resolved independently using OpenWrt metadata. The SDK compiles the union of the resolved explicit package outputs once. Kernel sources are downloaded for the DTS pipeline; the SDK downloads the declared roots and handles genuine build dependencies. Each image receives only its own custom APK allowlist. Official package contents are restored between images. See [SDK dependencies](release-patched-kmod-prerequisites.md).
 
-Each firmware output has its own directory under the requested output root, its own BUILD_INFO and (in GitHub Actions) its own release. The base build ID is the profile ID; other IDs append `-<variant>`. Release tags keep the timestamp/run-number component before the optional variant suffix.
+Each firmware output has its own directory under the requested output root, its own BUILD_INFO and (in GitHub Actions) its own release. The base build ID is the profile ID; other IDs append `-<variant>`. Release tags keep the timestamp/run-number component before the optional variant suffix. Firmware filenames also distinguish named variants using `-<variant>` after the device image prefix, while the base retains the original OpenWrt names. See [output directories and releases](usage.md#output-directories-and-releases) for concrete examples and metadata behavior.
 
 ## `feeds`
 

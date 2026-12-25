@@ -6,17 +6,20 @@ on:
       profile:
         description: Versioned profile under profiles/
         required: true
-        default: tplink-archer_a9_v6-25.12.6
+        default: tplink-archer_a9_v6-25.12.7
         type: choice
         options:
           - tplink-archer_a9_v6-25.12
           - tplink-archer_a9_v6-25.12.5
           - tplink-archer_a9_v6-25.12.6
+          - tplink-archer_a9_v6-25.12.7
           - linksys-velop_whw03_v2-25.12.5
           - linksys-velop_whw03_v2-25.12.6
+          - linksys-velop_whw03_v2-25.12.7
           - generic-x86_64-24.10.5
           - generic-x86_64-25.12.5
           - generic-x86_64-25.12.6
+          - generic-x86_64-25.12.7
           - generic-x86_64-snapshot
       variant:
         description: Optional override (base, all, or a .pkg name)

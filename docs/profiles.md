@@ -43,7 +43,7 @@ profiles/
 
 `source-build-targets` is mandatory only for `release-patched`. `files/` is optional and mirrors files into the generated root filesystem.
 
-For example, the TP-Link Archer A9 v6 on OpenWrt 25.12.6 lives in `profiles/tplink-archer_a9_v6-25.12.6/`. The folder name is also the `--profile` value and the build workflow choice. Existing GitHub Releases keep their historical tags; new releases use the new profile names.
+For example, the TP-Link Archer A9 v6 on OpenWrt 25.12.7 lives in `profiles/tplink-archer_a9_v6-25.12.7/`. The folder name is also the `--profile` value and the build workflow choice. Existing GitHub Releases keep their historical tags; new releases use the new profile names.
 
 The catalog validator rejects unknown top-level entries, symlinks, malformed settings, duplicate packages, invalid feed declarations and invalid Git-package declarations.
 

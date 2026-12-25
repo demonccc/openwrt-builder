@@ -20,7 +20,7 @@ tplink-archer_a9_v6-25.12     # moving OpenWrt 25.12 stable branch
 generic-x86_64-snapshot        # OpenWrt main/snapshot
 ```
 
-The vendor and model are lowercase; separate words within the model with underscores (for example `tplink-archer_a9_v6-25.12.6`). Use `generic` when hardware has no vendor. Build implementation is not part of the public profile name. `imagebuilder`, `release-patched`, `selective-source`, and `full-source` remain settings inside each profile.
+The vendor and model are lowercase; separate words within the model with underscores (for example `tplink-archer_a9_v6-25.12.7`). Use `generic` when hardware has no vendor. Build implementation is not part of the public profile name. `imagebuilder`, `release-patched`, `selective-source`, and `full-source` remain settings inside each profile.
 
 The profile catalog is validated in CI. The validator checks required files, settings/package/feed syntax, and consistency between the version encoded in the profile ID and `REF`, `BASE_REF`, SDK/ImageBuilder release URLs. See [`profiles/README.md`](profiles/README.md).
 
@@ -68,12 +68,15 @@ The builder shares preparation and explicit patched compilation across release-p
 | --- | --- | --- |
 | [`tplink-archer_a9_v6-25.12.5`](profiles/tplink-archer_a9_v6-25.12.5/) | release-patched | Base |
 | [`tplink-archer_a9_v6-25.12.6`](profiles/tplink-archer_a9_v6-25.12.6/) | release-patched | Base, CCC |
+| [`tplink-archer_a9_v6-25.12.7`](profiles/tplink-archer_a9_v6-25.12.7/) | release-patched | Base, CCC |
 | [`tplink-archer_a9_v6-25.12`](profiles/tplink-archer_a9_v6-25.12/) | selective-source | Base, Mesh, Extended |
 | [`linksys-velop_whw03_v2-25.12.5`](profiles/linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Base |
 | [`linksys-velop_whw03_v2-25.12.6`](profiles/linksys-velop_whw03_v2-25.12.6/) | ImageBuilder | CCC |
+| [`linksys-velop_whw03_v2-25.12.7`](profiles/linksys-velop_whw03_v2-25.12.7/) | ImageBuilder | CCC |
 | [`generic-x86_64-24.10.5`](profiles/generic-x86_64-24.10.5/) | ImageBuilder | Base, Mesh, Extended |
 | [`generic-x86_64-25.12.5`](profiles/generic-x86_64-25.12.5/) | selective-source | Base, Mesh, Extended |
 | [`generic-x86_64-25.12.6`](profiles/generic-x86_64-25.12.6/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.7`](profiles/generic-x86_64-25.12.7/) | selective-source | Base, Mesh, Extended |
 | [`generic-x86_64-snapshot`](profiles/generic-x86_64-snapshot/) | full-source | Base, Mesh, Extended |
 
 ## Docker execution
@@ -94,7 +97,7 @@ For commands, see [`docs/usage.md`](docs/usage.md). For image architecture and D
 
 The build workflow runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly; it does not start Docker inside the job. The generated `artifact/` directory therefore remains in the Actions workspace for upload and release creation.
 
-Leave the optional `variant` input empty to use profile settings, or specify `base`, `all`, or a single variant name. The default profile is `tplink-archer_a9_v6-25.12.6`.
+Leave the optional `variant` input empty to use profile settings, or specify `base`, `all`, or a single variant name. The default profile is `tplink-archer_a9_v6-25.12.7`.
 
 The build workflow has a manually maintained `profile` choice dropdown. When adding, removing, or renaming a profile, update the options in `.github/workflows/build.yml` in the same pull request. Profile catalog validation remains independent of the dropdown.
 

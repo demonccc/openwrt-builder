@@ -124,7 +124,7 @@ tplink-archer_a9_v6-25.12.7-<timestamp>-<run>
 tplink-archer_a9_v6-25.12.7-<timestamp>-<run>-ccc
 ```
 
-Each output is independently published. Base firmware filenames are unchanged. Named variants insert `-<variant>` after the OpenWrt device image prefix, before the image format/type or manifest extension:
+Each output has its own directory. Only successful builds from `main` publish independent GitHub Releases; other refs retain the same outputs as workflow artifacts without creating releases or tags. Base firmware filenames are unchanged. Named variants insert `-<variant>` after the OpenWrt device image prefix, before the image format/type or manifest extension:
 
 ```text
 openwrt-25.12.7-ath79-generic-tplink_archer-a9-v6-squashfs-sysupgrade.bin
@@ -250,7 +250,7 @@ The practical fix is to classify the extra package: official runtime dependency,
 
 ## GitHub Actions firmware build
 
-Run **Build OpenWrt firmware**. The job runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly. It does not run Docker-in-Docker; the generated `artifact/` directory stays in the Actions workspace for upload and release creation.
+Run **Build OpenWrt firmware**. The job runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly. It does not run Docker-in-Docker; the generated `artifact/` directory stays in the Actions workspace for upload.
 
 The `profile` input is a choice dropdown maintained in `.github/workflows/build.yml`.
 
@@ -260,7 +260,9 @@ The workflow also exposes optional `variant`, `builder_image` and `verbosity`. L
 demonccc/openwrt-builder:latest
 ```
 
-Successful builds upload `artifact/` and create one GitHub Release per output directory, each containing its firmware and BUILD_INFO.
+Successful builds upload `artifact/` as a downloadable GitHub Actions artifact for 14 days, regardless of the selected ref. Open the completed run and download it from the **Artifacts** section.
+
+Only builds from `main` additionally create one GitHub Release and tag per output directory, each containing its firmware and BUILD_INFO. Tags point to the exact builder commit used by the run. Builds from feature/fix branches or tags do not publish releases or create tags. This allows firmware testing before merging without polluting the release catalog.
 
 When adding, removing, or renaming a profile, edit the `profile` options in `.github/workflows/build.yml` in the same pull request. Use the profile directory name as the option value. If the default profile is removed, update `default` too. The catalog validator checks profiles themselves; it does not synchronize the dropdown.
 

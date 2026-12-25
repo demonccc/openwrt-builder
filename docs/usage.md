@@ -49,7 +49,7 @@ CI runs both forms.
 
 ## Build a profile
 
-The example below uses `tplink-archer_a9_v6-25.12.6`, which builds Base and CCC by default.
+The example below uses `tplink-archer_a9_v6-25.12.7`, which builds Base and CCC by default.
 
 Linux / macOS:
 
@@ -60,7 +60,7 @@ docker run --rm \
   -v "$PWD:/workspace" \
   demonccc/openwrt-builder:latest \
   python3 scripts/build.py build \
-  --profile tplink-archer_a9_v6-25.12.6 \
+  --profile tplink-archer_a9_v6-25.12.7 \
   --output artifact
 ```
 
@@ -72,7 +72,7 @@ docker run --rm `
   -v "${PWD}:/workspace" `
   demonccc/openwrt-builder:latest `
   python3 scripts/build.py build `
-  --profile tplink-archer_a9_v6-25.12.6 `
+  --profile tplink-archer_a9_v6-25.12.7 `
   --output artifact
 ```
 
@@ -84,16 +84,16 @@ The following commands run **inside the builder container**, from the mounted re
 
 ```bash
 # Respect settings: build Base + CCC
-python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.6
+python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.7
 
 # Build only Base
-python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.6 --variant base
+python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.7 --variant base
 
 # Build only CCC
-python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.6 --variant ccc
+python3 scripts/build.py build --profile tplink-archer_a9_v6-25.12.7 --variant ccc
 
 # Build Base and every available .pkg variant, overriding settings
-python3 scripts/build.py build --profile generic-x86_64-25.12.6 --variant all
+python3 scripts/build.py build --profile generic-x86_64-25.12.7 --variant all
 ```
 
 | CLI --variant / workflow variant | Behavior |
@@ -103,16 +103,16 @@ python3 scripts/build.py build --profile generic-x86_64-25.12.6 --variant all
 | ccc, mesh or extended (one name) | Only that existing variant |
 | all | Base plus every available .pkg, even if BUILD_BASE=false |
 
-A comma-separated list is supported in settings, not in the CLI/workflow override. For example, Velop 25.12.6 produces CCC only by default, but `--variant base` explicitly requests a base image.
+A comma-separated list is supported in settings, not in the CLI/workflow override. For example, Velop 25.12.7 produces CCC only by default, but `--variant base` explicitly requests a base image.
 
 ### Output directories and releases
 
 ```text
 artifact/
-├── tplink-archer_a9_v6-25.12.6/
+├── tplink-archer_a9_v6-25.12.7/
 │   ├── BUILD_INFO
 │   └── firmware files and manifests
-└── tplink-archer_a9_v6-25.12.6-ccc/
+└── tplink-archer_a9_v6-25.12.7-ccc/
     ├── BUILD_INFO
     └── firmware files and manifests
 ```
@@ -120,17 +120,17 @@ artifact/
 Example release tag pattern:
 
 ```text
-tplink-archer_a9_v6-25.12.6-<timestamp>-<run>
-tplink-archer_a9_v6-25.12.6-<timestamp>-<run>-ccc
+tplink-archer_a9_v6-25.12.7-<timestamp>-<run>
+tplink-archer_a9_v6-25.12.7-<timestamp>-<run>-ccc
 ```
 
-Each output is independently published. Base firmware filenames are unchanged. Named variants insert `-<variant>` after the OpenWrt device image prefix, before the image format/type or manifest extension:
+Each output has its own directory. Only successful builds from `main` publish independent GitHub Releases; other refs retain the same outputs as workflow artifacts without creating releases or tags. Base firmware filenames are unchanged. Named variants insert `-<variant>` after the OpenWrt device image prefix, before the image format/type or manifest extension:
 
 ```text
-openwrt-25.12.6-ath79-generic-tplink_archer-a9-v6-squashfs-sysupgrade.bin
-openwrt-25.12.6-ath79-generic-tplink_archer-a9-v6-ccc-squashfs-sysupgrade.bin
-openwrt-25.12.6-ath79-generic-tplink_archer-a9-v6-ccc.manifest
-openwrt-25.12.6-x86-64-generic-mesh-ext4-combined-efi.img.gz
+openwrt-25.12.7-ath79-generic-tplink_archer-a9-v6-squashfs-sysupgrade.bin
+openwrt-25.12.7-ath79-generic-tplink_archer-a9-v6-ccc-squashfs-sysupgrade.bin
+openwrt-25.12.7-ath79-generic-tplink_archer-a9-v6-ccc.manifest
+openwrt-25.12.7-x86-64-generic-mesh-ext4-combined-efi.img.gz
 ```
 
 This naming applies to all build modes, local output and GitHub Release assets, including factory images, disk images, manifests and firmware SBOMs. Shared metadata filenames (`BUILD_INFO`, `profiles.json`, `sha256sums`) remain unchanged within their separate output directories; metadata references and checksum entries are updated to the published filenames. The firmware bytes and image hashes remain unchanged. The rename is a post-build step and does not require recompilation or additional downloads. Existing releases are not renamed retroactively.
@@ -162,7 +162,7 @@ docker run --rm \
   -v "$PWD:/workspace" \
   demonccc/openwrt-builder:latest \
   python3 scripts/build.py build \
-  --profile tplink-archer_a9_v6-25.12.6 \
+  --profile tplink-archer_a9_v6-25.12.7 \
   --output artifact \
   --cache-dir .cache/openwrt-builder
 ```
@@ -200,12 +200,12 @@ docker run --rm \
   -v "$PWD:/workspace" \
   demonccc/openwrt-builder:latest \
   python3 scripts/build.py build \
-  --profile tplink-archer_a9_v6-25.12.6 \
+  --profile tplink-archer_a9_v6-25.12.7 \
   --output artifact \
   --cache-dir .cache/openwrt-builder \
   --jobs 1 \
   --verbosity debug \
-  --log-file logs/tplink-archer_a9_v6-25.12.6.log
+  --log-file logs/tplink-archer_a9_v6-25.12.7.log
 ```
 
 Windows PowerShell:
@@ -216,12 +216,12 @@ docker run --rm `
   -v "${PWD}:/workspace" `
   demonccc/openwrt-builder:latest `
   python3 scripts/build.py build `
-  --profile tplink-archer_a9_v6-25.12.6 `
+  --profile tplink-archer_a9_v6-25.12.7 `
   --output artifact `
   --cache-dir .cache/openwrt-builder `
   --jobs 1 `
   --verbosity debug `
-  --log-file logs/tplink-archer_a9_v6-25.12.6.log
+  --log-file logs/tplink-archer_a9_v6-25.12.7.log
 ```
 
 `--log-file` is overwritten on each invocation and must stay outside `--output`, because the firmware output directory is recreated.
@@ -250,17 +250,19 @@ The practical fix is to classify the extra package: official runtime dependency,
 
 ## GitHub Actions firmware build
 
-Run **Build OpenWrt firmware**. The job runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly. It does not run Docker-in-Docker; the generated `artifact/` directory stays in the Actions workspace for upload and release creation.
+Run **Build OpenWrt firmware**. The job runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly. It does not run Docker-in-Docker; the generated `artifact/` directory stays in the Actions workspace for upload.
 
 The `profile` input is a choice dropdown maintained in `.github/workflows/build.yml`.
 
-The workflow also exposes optional `variant`, `builder_image` and `verbosity`. Leave variant empty to respect profile settings. The default profile is Archer A9 v6 25.12.6. The default builder image is:
+The workflow also exposes optional `variant`, `builder_image` and `verbosity`. Leave variant empty to respect profile settings. The default profile is Archer A9 v6 25.12.7. The default builder image is:
 
 ```text
 demonccc/openwrt-builder:latest
 ```
 
-Successful builds upload `artifact/` and create one GitHub Release per output directory, each containing its firmware and BUILD_INFO.
+Successful builds upload `artifact/` as a downloadable GitHub Actions artifact for 14 days, regardless of the selected ref. Open the completed run and download it from the **Artifacts** section.
+
+Only builds from `main` additionally create one GitHub Release and tag per output directory, each containing its firmware and BUILD_INFO. Tags point to the exact builder commit used by the run. Builds from feature/fix branches or tags do not publish releases or create tags. This allows firmware testing before merging without polluting the release catalog.
 
 When adding, removing, or renaming a profile, edit the `profile` options in `.github/workflows/build.yml` in the same pull request. Use the profile directory name as the option value. If the default profile is removed, update `default` too. The catalog validator checks profiles themselves; it does not synchronize the dropdown.
 

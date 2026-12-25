@@ -61,12 +61,15 @@ When adding, removing, or renaming a profile, edit the `profile` choices in `.gi
 | --- | --- | --- |
 | [`tplink-archer_a9_v6-25.12.5`](tplink-archer_a9_v6-25.12.5/) | release-patched | Base |
 | [`tplink-archer_a9_v6-25.12.6`](tplink-archer_a9_v6-25.12.6/) | release-patched | Base, CCC |
+| [`tplink-archer_a9_v6-25.12.7`](tplink-archer_a9_v6-25.12.7/) | release-patched | Base, CCC |
 | [`tplink-archer_a9_v6-25.12`](tplink-archer_a9_v6-25.12/) | selective-source | Base, Mesh, Extended |
 | [`linksys-velop_whw03_v2-25.12.5`](linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Base |
 | [`linksys-velop_whw03_v2-25.12.6`](linksys-velop_whw03_v2-25.12.6/) | ImageBuilder | CCC |
+| [`linksys-velop_whw03_v2-25.12.7`](linksys-velop_whw03_v2-25.12.7/) | ImageBuilder | CCC |
 | [`generic-x86_64-24.10.5`](generic-x86_64-24.10.5/) | ImageBuilder | Base, Mesh, Extended |
 | [`generic-x86_64-25.12.5`](generic-x86_64-25.12.5/) | selective-source | Base, Mesh, Extended |
 | [`generic-x86_64-25.12.6`](generic-x86_64-25.12.6/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.7`](generic-x86_64-25.12.7/) | selective-source | Base, Mesh, Extended |
 | [`generic-x86_64-snapshot`](generic-x86_64-snapshot/) | full-source | Base, Mesh, Extended |
 
 These are the default outputs selected by each profile's settings, not a list of historical releases.

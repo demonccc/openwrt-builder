@@ -20,7 +20,7 @@ tplink-archer_a9_v6-25.12     # moving OpenWrt 25.12 stable branch
 generic-x86_64-snapshot        # OpenWrt main/snapshot
 ```
 
-The vendor and model are lowercase; separate words within the model with underscores (for example `tplink-archer_a9_v6-25.12.6`). Use `generic` when hardware has no vendor. Build implementation is not part of the public profile name. `imagebuilder`, `release-patched`, `selective-source`, and `full-source` remain settings inside each profile.
+The vendor and model are lowercase; separate words within the model with underscores (for example `tplink-archer_a9_v6-25.12.7`). Use `generic` when hardware has no vendor. Build implementation is not part of the public profile name. `imagebuilder`, `release-patched`, `selective-source`, and `full-source` remain settings inside each profile.
 
 The profile catalog is validated in CI. The validator checks required files, settings/package/feed syntax, and consistency between the version encoded in the profile ID and `REF`, `BASE_REF`, SDK/ImageBuilder release URLs. See [`profiles/README.md`](profiles/README.md).
 
@@ -58,7 +58,7 @@ kmod-batman-adv
 luci-proto-batman-adv
 ```
 
-Omit both settings to build only the base. Set `BUILD_BASE=false` to skip the base, or `VARIANTS=all` to select every named variant. Each output has its own firmware files, BUILD_INFO and GitHub Release. Base IDs have no variant suffix; custom IDs end in the file name (without `.pkg`). Base firmware filenames retain the OpenWrt convention, while named variants also include `-<variant>` after the device image prefix (for example, `...-tplink_archer-a9-v6-ccc-squashfs-sysupgrade.bin`).
+Omit both settings to build only the base. Set `BUILD_BASE=false` to skip the base, or `VARIANTS=all` to select every named variant. Each output has its own firmware files and BUILD_INFO. Successful builds on `main` publish a separate GitHub Release per output. Base IDs have no variant suffix; custom IDs end in the file name (without `.pkg`). Base firmware filenames retain the OpenWrt convention, while named variants also include `-<variant>` after the device image prefix (for example, `...-tplink_archer-a9-v6-ccc-squashfs-sysupgrade.bin`).
 
 The builder shares preparation and explicit patched compilation across release-patched variants, and shares the ImageBuilder for ImageBuilder variants. Other source modes isolate their compilation configurations. See [variant configuration](docs/profiles.md#firmware-variants), [usage examples](docs/usage.md#select-firmware-variants) and the [profile catalog](profiles/README.md).
 
@@ -68,12 +68,15 @@ The builder shares preparation and explicit patched compilation across release-p
 | --- | --- | --- |
 | [`tplink-archer_a9_v6-25.12.5`](profiles/tplink-archer_a9_v6-25.12.5/) | release-patched | Base |
 | [`tplink-archer_a9_v6-25.12.6`](profiles/tplink-archer_a9_v6-25.12.6/) | release-patched | Base, CCC |
+| [`tplink-archer_a9_v6-25.12.7`](profiles/tplink-archer_a9_v6-25.12.7/) | release-patched | Base, CCC |
 | [`tplink-archer_a9_v6-25.12`](profiles/tplink-archer_a9_v6-25.12/) | selective-source | Base, Mesh, Extended |
 | [`linksys-velop_whw03_v2-25.12.5`](profiles/linksys-velop_whw03_v2-25.12.5/) | ImageBuilder | Base |
 | [`linksys-velop_whw03_v2-25.12.6`](profiles/linksys-velop_whw03_v2-25.12.6/) | ImageBuilder | CCC |
+| [`linksys-velop_whw03_v2-25.12.7`](profiles/linksys-velop_whw03_v2-25.12.7/) | ImageBuilder | CCC |
 | [`generic-x86_64-24.10.5`](profiles/generic-x86_64-24.10.5/) | ImageBuilder | Base, Mesh, Extended |
 | [`generic-x86_64-25.12.5`](profiles/generic-x86_64-25.12.5/) | selective-source | Base, Mesh, Extended |
 | [`generic-x86_64-25.12.6`](profiles/generic-x86_64-25.12.6/) | selective-source | Base, Mesh, Extended |
+| [`generic-x86_64-25.12.7`](profiles/generic-x86_64-25.12.7/) | selective-source | Base, Mesh, Extended |
 | [`generic-x86_64-snapshot`](profiles/generic-x86_64-snapshot/) | full-source | Base, Mesh, Extended |
 
 ## Docker execution
@@ -92,9 +95,9 @@ For commands, see [`docs/usage.md`](docs/usage.md). For image architecture and D
 
 ## GitHub Actions profile selector
 
-The build workflow runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly; it does not start Docker inside the job. The generated `artifact/` directory therefore remains in the Actions workspace for upload and release creation.
+The build workflow runs inside the selected builder Docker image and invokes `python3 scripts/build.py` directly; it does not start Docker inside the job. The generated `artifact/` directory remains in the Actions workspace and is uploaded for every successful build (14-day retention). Only builds from `main` create GitHub Releases and tags, pointing to the exact build commit; builds from other refs are downloadable from the workflow run's **Artifacts** section.
 
-Leave the optional `variant` input empty to use profile settings, or specify `base`, `all`, or a single variant name. The default profile is `tplink-archer_a9_v6-25.12.6`.
+Leave the optional `variant` input empty to use profile settings, or specify `base`, `all`, or a single variant name. The default profile is `tplink-archer_a9_v6-25.12.7`.
 
 The build workflow has a manually maintained `profile` choice dropdown. When adding, removing, or renaming a profile, update the options in `.github/workflows/build.yml` in the same pull request. Profile catalog validation remains independent of the dropdown.
 

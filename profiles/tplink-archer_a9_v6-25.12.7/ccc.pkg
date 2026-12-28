@@ -1,0 +1,29 @@
+# Networking
+-dnsmasq
+dnsmasq-full
+ip-full
+iptables-nft
+
+# USB storage
+kmod-usb-storage
+kmod-usb-storage-uas
+
+# MQTT
+mosquitto-nossl
+mosquitto-client-nossl
+
+# Utilities
+wget-ssl
+# Wireless
+-wpad-basic-mbedtls
+wpad-mbedtls
+
+# Mesh
+batctl-full
+kmod-batman-adv
+luci-proto-batman-adv
+# Upstream wireless drivers
+-kmod-ath10k-ct
+-ath10k-firmware-qca9984-ct
+kmod-ath10k
+ath10k-firmware-qca9984

@@ -6,17 +6,20 @@ on:
       profile:
         description: Versioned profile under profiles/
         required: true
-        default: tplink-archer_a9_v6-25.12.6
+        default: tplink-archer_a9_v6-25.12.7
         type: choice
         options:
           - tplink-archer_a9_v6-25.12
           - tplink-archer_a9_v6-25.12.5
           - tplink-archer_a9_v6-25.12.6
+          - tplink-archer_a9_v6-25.12.7
           - linksys-velop_whw03_v2-25.12.5
           - linksys-velop_whw03_v2-25.12.6
+          - linksys-velop_whw03_v2-25.12.7
           - generic-x86_64-24.10.5
           - generic-x86_64-25.12.5
           - generic-x86_64-25.12.6
+          - generic-x86_64-25.12.7
           - generic-x86_64-snapshot
       variant:
         description: Optional override (base, all, or a .pkg name)
@@ -97,11 +100,13 @@ jobs:
           retention-days: 14
 
       - name: Create GitHub Release
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           PROFILE: ${{ inputs.profile }}
         run: |
+          # GitHub expressions compare strings case-insensitively; require the exact main ref.
+          [ "$GITHUB_REF" = "refs/heads/main" ] || exit 0
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           stamp="$(date -u +'%Y.%m.%d-%H%M')-${GITHUB_RUN_NUMBER}"
           for dir in artifact/*/; do
@@ -110,6 +115,7 @@ jobs:
             suffix="${id#"$PROFILE"}"
             tag="${PROFILE}-${stamp}${suffix}"
             gh release create "$tag" "$dir"* \
+              --target "$GITHUB_SHA" \
               --title "OpenWrt ${id}" \
               --notes-file "${dir}BUILD_INFO"
           done
